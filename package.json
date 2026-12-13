@@ -1,0 +1,10 @@
+{
+  "name": "german-flashcards",
+  "private": true,
+  "scripts": {
+    "install:all": "npm --prefix backend install --legacy-peer-deps && npm --prefix frontend install",
+    "db": "docker compose up -d mongo",
+    "dev:api": "npm --prefix backend run start:dev",
+    "dev:web": "npm --prefix frontend run dev"
+  }
+}

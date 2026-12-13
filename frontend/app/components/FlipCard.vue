@@ -1,0 +1,53 @@
+<script setup lang="ts">
+import type { Card } from '~/types'
+
+const props = defineProps<{ card: Card; flipped: boolean; reverse?: boolean }>()
+defineEmits<{ flip: [] }>()
+const { supported, speak } = useSpeech()
+
+const fullGerman = computed(() =>
+  props.card.article ? `${props.card.article} ${props.card.german}` : props.card.german,
+)
+</script>
+
+<template>
+  <div class="flip" :class="{ 'is-flipped': flipped }" @click="$emit('flip')">
+    <div class="flip__inner">
+      <!-- Front -->
+      <div class="flip__face flip__front">
+        <span class="flip__type">{{ card.wordType }}</span>
+        <template v-if="!reverse">
+          <p class="flip__word">{{ card.german }}</p>
+          <p v-if="card.wordType === 'noun'" class="flip__hint">der, die or das?</p>
+        </template>
+        <template v-else>
+          <img v-if="card.image" :src="card.image" alt="" class="flip__image" />
+          <p class="flip__word flip__word--meaning">{{ card.meaning }}</p>
+        </template>
+        <p class="flip__tap">Click or press Space to flip</p>
+      </div>
+      <!-- Back -->
+      <div class="flip__face flip__back" :class="card.article && `flip__back--${card.article}`">
+        <img v-if="card.image" :src="card.image" alt="" class="flip__image" />
+        <p class="flip__word">
+          <ArticleTag :article="card.article" />
+          {{ card.german }}
+          <button
+            v-if="supported"
+            class="speak"
+            title="Pronounce"
+            @click.stop="speak(fullGerman)"
+          >
+            🔊
+          </button>
+        </p>
+        <p v-if="card.plural" class="flip__plural">Plural: {{ card.plural }}</p>
+        <p class="flip__meaning">{{ card.meaning }}</p>
+        <div v-if="card.example" class="flip__example">
+          <p lang="de">{{ card.example }}</p>
+          <p v-if="card.exampleTranslation" class="muted">{{ card.exampleTranslation }}</p>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

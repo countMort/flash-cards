@@ -1,0 +1,50 @@
+export type Article = 'der' | 'die' | 'das'
+export type WordType = 'noun' | 'verb' | 'adjective' | 'adverb' | 'phrase' | 'other'
+
+export interface DeckSummary {
+  _id: string
+  name: string
+  description: string
+  totalCards: number
+  dueCards: number
+  learnedCards: number
+}
+
+export interface Deck {
+  _id: string
+  name: string
+  description: string
+}
+
+export interface CardInput {
+  german: string
+  article: Article | null
+  plural: string
+  wordType: WordType
+  meaning: string
+  example: string
+  exampleTranslation: string
+  /** data: URL or http(s) link; empty for none */
+  image: string
+}
+
+export interface Card extends CardInput {
+  _id: string
+  deck: string
+  box: number
+  dueAt: string
+  lastReviewedAt: string | null
+  reviewCount: number
+  correctCount: number
+}
+
+export const WORD_TYPES: WordType[] = ['noun', 'verb', 'adjective', 'adverb', 'phrase', 'other']
+export const ARTICLES: Article[] = ['der', 'die', 'das']
+
+export interface DeckExport {
+  format: 'deutsch-karten-deck'
+  version: number
+  exportedAt?: string
+  deck: { name: string; description: string }
+  cards: Partial<CardInput>[]
+}

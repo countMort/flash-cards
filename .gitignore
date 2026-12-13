@@ -1,0 +1,11 @@
+node_modules/
+dist/
+.output/
+.nuxt/
+.nitro/
+.data/
+coverage/
+.env
+*.log
+.DS_Store
+*.tsbuildinfo
