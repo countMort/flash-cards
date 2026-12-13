@@ -190,3 +190,12 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
 /* Card list paging */
 .list-status { text-align: center; padding: 0.8rem 0 0; }
 .resume-note { display: flex; justify-content: center; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; }
+
+/* Loading spinner */
+.spinner {
+  display: inline-block; width: 1em; height: 1em; border-radius: 50%;
+  border: 2px solid currentColor; border-right-color: transparent;
+  animation: spin 0.7s linear infinite; vertical-align: -0.15em;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.deck .actions .btn--icon { margin-left: auto; padding: 0.55rem 0.7rem; }

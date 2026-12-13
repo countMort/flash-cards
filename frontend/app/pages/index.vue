@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { DeckSummary } from '~/types'
 const api = useApi()
 const { data: decks, refresh, error, status } = await useAsyncData('decks', () => api.listDecks(), {
   server: false,
@@ -23,13 +24,15 @@ async function createDeck() {
 const importInput = ref<HTMLInputElement>()
 const importMessage = ref('')
 const importError = ref('')
+const importing = ref<string | null>(null)
 
 async function importFile(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
   if (importInput.value) importInput.value.value = ''
-  if (!file) return
+  if (!file || importing.value) return
   importMessage.value = ''
   importError.value = ''
+  importing.value = file.name
   try {
     const data = await readDeckFile(file)
     const res = await api.importDeck(data)
@@ -37,6 +40,24 @@ async function importFile(e: Event) {
     await refresh()
   } catch (err) {
     importError.value = apiError(err)
+  } finally {
+    importing.value = null
+  }
+}
+
+const deleting = ref<string | null>(null)
+
+async function deleteDeck(d: DeckSummary) {
+  const cards = d.totalCards === 1 ? '1 card' : `${d.totalCards} cards`
+  if (!confirm(`Delete the deck “${d.name}” and its ${cards}? This can't be undone.`)) return
+  deleting.value = d._id
+  try {
+    await api.deleteDeck(d._id)
+    await refresh()
+  } catch (err) {
+    alert(apiError(err))
+  } finally {
+    deleting.value = null
   }
 }
 
@@ -84,6 +105,18 @@ const totals = computed(() => ({
             {{ d.dueCards ? 'Study' : 'Practise' }}
           </NuxtLink>
           <NuxtLink :to="`/decks/${d._id}`" class="btn">Cards</NuxtLink>
+          <button
+            class="btn btn--danger btn--icon"
+            :disabled="deleting === d._id"
+            :title="`Delete ${d.name}`"
+            :aria-label="`Delete ${d.name}`"
+            @click="deleteDeck(d)"
+          >
+            <span v-if="deleting === d._id" class="spinner" aria-hidden="true" />
+            <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6M10 11v6M14 11v6" />
+            </svg>
+          </button>
         </div>
       </article>
 
@@ -94,7 +127,13 @@ const totals = computed(() => ({
         <p v-if="formError" class="error">{{ formError }}</p>
         <button class="btn btn--primary" type="submit">Create deck</button>
         <hr />
-        <button class="btn" type="button" @click="importInput?.click()">Import deck…</button>
+        <button class="btn" type="button" :disabled="!!importing" @click="importInput?.click()">
+          <span v-if="importing" class="spinner" aria-hidden="true" />
+          {{ importing ? 'Importing…' : 'Import deck…' }}
+        </button>
+        <p v-if="importing" class="small muted" aria-live="polite">
+          Importing “{{ importing }}”. Big decks with pictures can take a moment.
+        </p>
         <p class="small muted">
           A <b>.json</b> file exported from here, or a <b>.csv</b> with columns
           german, article, meaning, example (a header row is optional).
