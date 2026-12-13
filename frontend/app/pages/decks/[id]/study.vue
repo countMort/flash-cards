@@ -14,11 +14,91 @@ const practiseAll = ref(false)
 const stats = reactive({ known: 0, again: 0, seen: new Set<string>() })
 const sessionSize = ref(0)
 
+const resumed = ref(false)
+const { user } = useAuth()
+
+// ---- Keep the session across page refreshes (per user and deck, for 12 hours)
+interface SavedSession {
+  ids: string[]
+  size: number
+  known: number
+  again: number
+  seen: string[]
+  all: boolean
+  savedAt: number
+}
+const SESSION_TTL_MS = 12 * 60 * 60 * 1000
+const storageKey = computed(() => `deutsch-karten:study:${user.value?.username}:${id}`)
+
+function saveSession() {
+  if (!queue.value.length) return clearSession()
+  const data: SavedSession = {
+    ids: queue.value.map((c) => c._id),
+    size: sessionSize.value,
+    known: stats.known,
+    again: stats.again,
+    seen: [...stats.seen],
+    all: practiseAll.value,
+    savedAt: Date.now(),
+  }
+  localStorage.setItem(storageKey.value, JSON.stringify(data))
+}
+
+function clearSession() {
+  localStorage.removeItem(storageKey.value)
+}
+
+function readSession(): SavedSession | null {
+  try {
+    const data = JSON.parse(localStorage.getItem(storageKey.value) ?? 'null') as SavedSession | null
+    if (!data?.ids?.length || Date.now() - data.savedAt > SESSION_TTL_MS) return null
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** Picks up an unfinished session. Returns false if there was nothing to resume. */
+async function resume(): Promise<boolean> {
+  const saved = readSession()
+  if (!saved) return false
+  const [deck, cards] = await Promise.all([
+    api.getDeck(id),
+    api.cardsByIds(id, [...new Set(saved.ids)]),
+  ])
+  const byId = new Map(cards.map((c) => [c._id, c]))
+  const restored = saved.ids.map((cid) => byId.get(cid)).filter((c): c is Card => !!c)
+  if (!restored.length) {
+    clearSession()
+    return false
+  }
+  deckName.value = deck.name
+  queue.value = restored
+  sessionSize.value = saved.size
+  practiseAll.value = saved.all
+  stats.known = saved.known
+  stats.again = saved.again
+  stats.seen = new Set(saved.seen)
+  flipped.value = false
+  resumed.value = true
+  loading.value = false
+  return true
+}
+
+function startOver() {
+  clearSession()
+  load(practiseAll.value)
+}
+
+// Remember the "Show meaning first" choice too.
+watch(reverse, (v) => localStorage.setItem('deutsch-karten:reverse', v ? '1' : '0'))
+
 const current = computed(() => queue.value[0])
 const done = computed(() => !loading.value && sessionSize.value > 0 && !current.value)
 
 async function load(all = false) {
   loading.value = true
+  resumed.value = false
   practiseAll.value = all
   const [deck, cards] = await Promise.all([
     api.getDeck(id),
@@ -32,6 +112,7 @@ async function load(all = false) {
   stats.seen = new Set()
   flipped.value = false
   loading.value = false
+  saveSession()
 }
 
 function shuffle<T>(arr: T[]) {
@@ -55,6 +136,7 @@ async function answer(known: boolean) {
     queue.value.splice(Math.min(3, queue.value.length), 0, card)
   }
   stats.seen.add(card._id)
+  saveSession()
   await api.reviewCard(card._id, known)
 }
 
@@ -67,8 +149,9 @@ function onKey(e: KeyboardEvent) {
   else if (e.key === 'ArrowLeft' || e.key === '1') answer(false)
 }
 
-onMounted(() => {
-  load()
+onMounted(async () => {
+  reverse.value = localStorage.getItem('deutsch-karten:reverse') === '1'
+  if (!(await resume())) load()
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -115,6 +198,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         />
       </div>
       <p class="small muted center">{{ queue.length }} left in this session</p>
+      <p v-if="resumed" class="resume-note small muted">
+        Picked up where you left off.
+        <button class="btn btn--small" @click="startOver">Start over</button>
+      </p>
 
       <FlipCard
         :key="current._id + queue.length"

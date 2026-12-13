@@ -105,4 +105,31 @@ describe('Flash card API (e2e)', () => {
     const cards = await http().get(`/decks/${imported.body._id}/cards`).set('Authorization', other).expect(200);
     expect(cards.body[0]).toMatchObject({ german: 'Katze', image: PNG, box: 0 });
   });
+
+  it('pages, searches and fetches cards by id', async () => {
+    const auth = await signUp('greta');
+    const deck = (await http().get('/decks').set('Authorization', auth)).body[0];
+    const page1 = await http().get(`/decks/${deck._id}/cards?limit=10`).set('Authorization', auth).expect(200);
+    expect(page1.body.items).toHaveLength(10);
+    expect(page1.body.total).toBe(deck.totalCards);
+    const last = await http()
+      .get(`/decks/${deck._id}/cards?limit=10&page=4`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(last.body.items).toHaveLength(deck.totalCards - 30);
+    expect(last.body.items[0]._id).not.toBe(page1.body.items[0]._id);
+
+    const found = await http()
+      .get(`/decks/${deck._id}/cards?limit=10&search=${encodeURIComponent('mädch')}`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(found.body.items.map((c: { german: string }) => c.german)).toEqual(['Mädchen']);
+
+    const ids = page1.body.items.slice(0, 2).map((c: { _id: string }) => c._id);
+    const byId = await http()
+      .get(`/decks/${deck._id}/cards?ids=${ids.join(',')}`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(byId.body.map((c: { _id: string }) => c._id).sort()).toEqual([...ids].sort());
+  });
 });

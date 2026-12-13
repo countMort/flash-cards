@@ -1,4 +1,4 @@
-import type { Card, CardInput, Deck, DeckExport, DeckSummary } from '~/types'
+import type { Card, CardInput, CardPage, Deck, DeckExport, DeckSummary } from '~/types'
 
 interface Session {
   token: string
@@ -42,6 +42,12 @@ export function useApi() {
       }),
 
     listCards: (deckId: string) => api<Card[]>(`/decks/${deckId}/cards`),
+    listCardsPage: (deckId: string, opts: { page: number; limit: number; search?: string }) =>
+      api<CardPage>(`/decks/${deckId}/cards`, {
+        query: { page: opts.page, limit: opts.limit, search: opts.search || undefined },
+      }),
+    cardsByIds: (deckId: string, ids: string[]) =>
+      api<Card[]>(`/decks/${deckId}/cards`, { query: { ids: ids.join(',') } }),
     studyQueue: (deckId: string, opts: { limit?: number; all?: boolean } = {}) =>
       api<Card[]>(`/decks/${deckId}/study`, {
         query: { limit: opts.limit ?? 20, all: opts.all ?? false },

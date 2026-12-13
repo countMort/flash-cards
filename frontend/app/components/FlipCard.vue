@@ -17,19 +17,25 @@ const fullGerman = computed(() =>
       <div class="flip__face flip__front">
         <span class="flip__type">{{ card.wordType }}</span>
         <template v-if="!reverse">
-          <p class="flip__word">{{ card.german }}</p>
+          <p class="flip__word" :class="wordSizeClass(card.german)">{{ card.german }}</p>
           <p v-if="card.wordType === 'noun'" class="flip__hint">der, die or das?</p>
+          <p v-if="card.example" class="flip__front-example" lang="de">{{ card.example }}</p>
         </template>
         <template v-else>
           <img v-if="card.image" :src="card.image" alt="" class="flip__image" />
-          <p class="flip__word flip__word--meaning">{{ card.meaning }}</p>
+          <p class="flip__word flip__word--meaning" :class="wordSizeClass(card.meaning)">
+            {{ card.meaning }}
+          </p>
+          <p v-if="card.exampleTranslation" class="flip__front-example">
+            {{ card.exampleTranslation }}
+          </p>
         </template>
         <p class="flip__tap">Click or press Space to flip</p>
       </div>
       <!-- Back -->
       <div class="flip__face flip__back" :class="card.article && `flip__back--${card.article}`">
         <img v-if="card.image" :src="card.image" alt="" class="flip__image" />
-        <p class="flip__word">
+        <p class="flip__word" :class="wordSizeClass(fullGerman)">
           <ArticleTag :article="card.article" />
           {{ card.german }}
           <button

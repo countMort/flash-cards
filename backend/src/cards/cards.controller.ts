@@ -20,9 +20,26 @@ import { CardsService } from './cards.service.js';
 export class CardsController {
   constructor(private readonly cards: CardsService) {}
 
+  /**
+   * Without `limit`, returns every card as an array. With `limit`, returns one
+   * page: `{ items, total, page, limit }`. `search` filters by word, plural or
+   * meaning; `ids` (comma-separated) fetches specific cards.
+   */
   @Get('decks/:deckId/cards')
-  list(@Param('deckId') deckId: string, @CurrentUser() user: AuthUser) {
-    return this.cards.listForDeck(deckId, user.id);
+  list(
+    @Param('deckId') deckId: string,
+    @CurrentUser() user: AuthUser,
+    @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
+    @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
+    @Query('search') search?: string,
+    @Query('ids') ids?: string,
+  ) {
+    return this.cards.listForDeck(deckId, user.id, {
+      page: Math.max(page, 1),
+      limit: limit === undefined ? undefined : Math.min(Math.max(limit, 1), 100),
+      search: search?.trim() || undefined,
+      ids: ids ? ids.split(',').filter(Boolean).slice(0, 200) : undefined,
+    });
   }
 
   @Get('decks/:deckId/study')

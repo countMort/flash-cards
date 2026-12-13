@@ -1,10 +1,20 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model } from 'mongoose';
+import type { QueryFilter } from 'mongoose';
 import { DecksService } from '../decks/decks.service.js';
 import { review } from '../srs/leitner.js';
 import { CreateCardDto, UpdateCardDto } from './card.dto.js';
 import { Card } from './card.schema.js';
+
+export interface ListOptions {
+  page?: number;
+  limit?: number;
+  search?: string;
+  ids?: string[];
+}
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 @Injectable()
 export class CardsService {
@@ -13,9 +23,23 @@ export class CardsService {
     private readonly decks: DecksService,
   ) {}
 
-  async listForDeck(deckId: string, owner: string) {
+  async listForDeck(deckId: string, owner: string, opts: ListOptions = {}) {
     await this.decks.findOne(deckId, owner);
-    return this.cards.find({ deck: deckId, owner }).sort({ createdAt: 1 }).lean();
+    const filter: QueryFilter<Card> = { deck: deckId, owner };
+    if (opts.ids) filter._id = { $in: opts.ids.filter((id) => isValidObjectId(id)) };
+    if (opts.search) {
+      const re = new RegExp(escapeRegex(opts.search), 'i');
+      filter.$or = [{ german: re }, { meaning: re }, { plural: re }];
+    }
+    const query = this.cards.find(filter).sort({ createdAt: 1, _id: 1 });
+    if (!opts.limit) return query.lean();
+
+    const page = opts.page ?? 1;
+    const [items, total] = await Promise.all([
+      query.skip((page - 1) * opts.limit).limit(opts.limit).lean(),
+      this.cards.countDocuments(filter),
+    ]);
+    return { items, total, page, limit: opts.limit };
   }
 
   /**

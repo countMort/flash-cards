@@ -8,22 +8,78 @@ const api = useApi()
 const { data: deck, error } = await useAsyncData(`deck-${id}`, () => api.getDeck(id), {
   server: false,
 })
-const { data: cards, refresh } = await useAsyncData(`cards-${id}`, () => api.listCards(id), {
-  server: false,
+const PAGE_SIZE = 30
+
+// Cards load a page at a time as you scroll (see the sentinel below the list).
+const cards = ref<Card[]>([])
+const total = ref(0)
+const page = ref(0)
+const loadingMore = ref(false)
+const listError = ref('')
+const search = ref('')
+const allLoaded = computed(() => page.value > 0 && cards.value.length >= total.value)
+let requestId = 0
+
+async function loadMore() {
+  if (loadingMore.value || allLoaded.value) return
+  loadingMore.value = true
+  listError.value = ''
+  const myRequest = requestId
+  try {
+    const res = await api.listCardsPage(id, {
+      page: page.value + 1,
+      limit: PAGE_SIZE,
+      search: search.value.trim(),
+    })
+    if (myRequest !== requestId) return // a newer search started meanwhile
+    cards.value.push(...res.items)
+    total.value = res.total
+    page.value = res.page
+  } catch (e) {
+    listError.value = apiError(e)
+  } finally {
+    if (myRequest === requestId) loadingMore.value = false
+  }
+}
+
+function resetList() {
+  requestId++
+  cards.value = []
+  total.value = 0
+  page.value = 0
+  loadingMore.value = false
+  loadMore()
+}
+
+let searchTimer: ReturnType<typeof setTimeout> | undefined
+watch(search, () => {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(resetList, 300)
+})
+
+const sentinel = ref<HTMLElement>()
+let observer: IntersectionObserver | undefined
+onMounted(() => {
+  loadMore()
+  observer = new IntersectionObserver(
+    (entries) => {
+      if (entries.some((e) => e.isIntersecting)) loadMore()
+    },
+    { rootMargin: '400px' },
+  )
+  watch(sentinel, (el, prev) => {
+    if (prev) observer?.unobserve(prev)
+    if (el) observer?.observe(el)
+  }, { immediate: true })
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  clearTimeout(searchTimer)
 })
 
 const busy = ref(false)
 const message = ref('')
 const editing = ref<string | null>(null)
-const search = ref('')
-
-const filtered = computed(() => {
-  const q = search.value.trim().toLowerCase()
-  if (!q) return cards.value ?? []
-  return (cards.value ?? []).filter((c) =>
-    [c.german, c.meaning, c.plural].some((s) => s.toLowerCase().includes(q)),
-  )
-})
 
 async function add(input: CardInput) {
   busy.value = true
@@ -31,7 +87,9 @@ async function add(input: CardInput) {
   try {
     const c = await api.createCard(id, input)
     message.value = `Added “${c.article ? c.article + ' ' : ''}${c.german}”.`
-    await refresh()
+    total.value++
+    // New cards sort last, so only show it now if the end of the list is loaded.
+    if (cards.value.length === total.value - 1 && !search.value.trim()) cards.value.push(c)
   } catch (e) {
     message.value = apiError(e)
   } finally {
@@ -40,15 +98,17 @@ async function add(input: CardInput) {
 }
 
 async function save(card: Card, input: CardInput) {
-  await api.updateCard(card._id, input)
+  const updated = await api.updateCard(card._id, input)
+  const i = cards.value.findIndex((c) => c._id === card._id)
+  if (i >= 0) cards.value[i] = updated
   editing.value = null
-  await refresh()
 }
 
 async function remove(card: Card) {
   if (!confirm(`Delete “${card.german}”?`)) return
   await api.deleteCard(card._id)
-  await refresh()
+  cards.value = cards.value.filter((c) => c._id !== card._id)
+  total.value--
 }
 
 async function removeDeck() {
@@ -62,8 +122,9 @@ async function exportJson() {
   downloadFile(`${safeFilename(data.deck.name)}.json`, JSON.stringify(data, null, 2), 'application/json')
 }
 
-function exportCsv() {
-  downloadFile(`${safeFilename(deck.value?.name ?? 'deck')}.csv`, cardsToCsv(cards.value ?? []), 'text/csv')
+async function exportCsv() {
+  const data = await api.exportDeck(id)
+  downloadFile(`${safeFilename(data.deck.name)}.csv`, cardsToCsv(data.cards as Card[]), 'text/csv')
 }
 
 function dueLabel(c: Card) {
@@ -104,11 +165,11 @@ function dueLabel(c: Card) {
 
       <section class="panel">
         <div class="hero--row">
-          <h2>Cards ({{ cards?.length ?? 0 }})</h2>
+          <h2>Cards ({{ total }})</h2>
           <input v-model="search" class="search" placeholder="Search…" />
         </div>
         <ul class="card-list">
-          <li v-for="c in filtered" :key="c._id">
+          <li v-for="c in cards" :key="c._id">
             <CardForm
               v-if="editing === c._id"
               :initial="c"
@@ -137,6 +198,17 @@ function dueLabel(c: Card) {
             </div>
           </li>
         </ul>
+        <div ref="sentinel" class="list-status small muted">
+          <span v-if="listError" class="error">
+            {{ listError }} <button class="btn btn--small" @click="loadMore">Retry</button>
+          </span>
+          <span v-else-if="loadingMore">Loading…</span>
+          <span v-else-if="page > 0 && !total">{{ search.trim() ? 'No matching cards.' : 'No cards yet.' }}</span>
+          <span v-else-if="allLoaded && total > PAGE_SIZE">All {{ total }} cards shown.</span>
+          <button v-else-if="!allLoaded && page > 0" class="btn btn--small" @click="loadMore">
+            Show more ({{ cards.length }} of {{ total }})
+          </button>
+        </div>
       </section>
     </template>
   </div>

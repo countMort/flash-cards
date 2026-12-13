@@ -48,3 +48,10 @@ export interface DeckExport {
   deck: { name: string; description: string }
   cards: Partial<CardInput>[]
 }
+
+export interface CardPage {
+  items: Card[]
+  total: number
+  page: number
+  limit: number
+}

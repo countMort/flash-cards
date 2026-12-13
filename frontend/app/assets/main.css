@@ -171,3 +171,22 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
 .flip__inner { min-height: 400px; }
 .deck--new hr { border: none; border-top: 1px solid var(--border); margin: 0.4rem 0; }
 .deck--new p { margin: 0; }
+
+/* Long words shrink to fit */
+.flip__word { overflow-wrap: anywhere; hyphens: auto; max-width: 100%; }
+.flip__word.is-long { font-size: 1.9rem; }
+.flip__word.is-longer { font-size: 1.5rem; }
+.flip__word.is-longest { font-size: 1.2rem; }
+.flip__word--meaning.is-long { font-size: 1.6rem; }
+.flip__face { overflow-y: auto; }
+.flip__front-example { margin: 1.2rem 0 0; padding-top: 0.8rem; border-top: 1px solid var(--border); font-style: italic; color: var(--muted); max-width: 90%; }
+@media (max-width: 520px) {
+  .flip__word { font-size: 1.9rem; }
+  .flip__word.is-long { font-size: 1.5rem; }
+  .flip__word.is-longer { font-size: 1.2rem; }
+  .flip__word.is-longest { font-size: 1rem; }
+}
+
+/* Card list paging */
+.list-status { text-align: center; padding: 0.8rem 0 0; }
+.resume-note { display: flex; justify-content: center; align-items: center; gap: 0.6rem; margin: 0 0 0.6rem; }
