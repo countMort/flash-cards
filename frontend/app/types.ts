@@ -8,6 +8,7 @@ export interface DeckSummary {
   totalCards: number
   dueCards: number
   learnedCards: number
+  difficultCards: number
 }
 
 export interface Deck {
@@ -36,7 +37,15 @@ export interface Card extends CardInput {
   lastReviewedAt: string | null
   reviewCount: number
   correctCount: number
+  wrongCount: number
+  /** Recent answers, newest last. */
+  results: { at: string; known: boolean }[]
+  difficult: boolean
+  /** Set on study cards picked because you got them wrong before. */
+  mixedIn?: boolean
 }
+
+export type StudyMode = 'due' | 'all' | 'difficult'
 
 export const WORD_TYPES: WordType[] = ['noun', 'verb', 'adjective', 'adverb', 'phrase', 'other']
 export const ARTICLES: Article[] = ['der', 'die', 'das']

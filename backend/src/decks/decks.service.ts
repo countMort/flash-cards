@@ -14,6 +14,7 @@ export interface DeckSummary {
   totalCards: number;
   dueCards: number;
   learnedCards: number;
+  difficultCards: number;
 }
 
 /** Cards in this box or higher count as "learned". */
@@ -45,6 +46,7 @@ export class DecksService {
       total: number;
       due: number;
       learned: number;
+      difficult: number;
     }>([
       { $match: { owner: new Types.ObjectId(owner) } },
       {
@@ -53,6 +55,7 @@ export class DecksService {
           total: { $sum: 1 },
           due: { $sum: { $cond: [{ $lte: ['$dueAt', now] }, 1, 0] } },
           learned: { $sum: { $cond: [{ $gte: ['$box', LEARNED_BOX] }, 1, 0] } },
+          difficult: { $sum: { $cond: ['$difficult', 1, 0] } },
         },
       },
     ]);
@@ -66,6 +69,7 @@ export class DecksService {
         totalCards: s?.total ?? 0,
         dueCards: s?.due ?? 0,
         learnedCards: s?.learned ?? 0,
+        difficultCards: s?.difficult ?? 0,
       };
     });
   }

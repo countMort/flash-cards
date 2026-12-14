@@ -1,32 +1,46 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
-import { isValidObjectId, Model } from 'mongoose';
+import { isValidObjectId, Model, Types } from 'mongoose';
 import type { QueryFilter } from 'mongoose';
 import { DecksService } from '../decks/decks.service.js';
 import { review } from '../srs/leitner.js';
 import { CreateCardDto, UpdateCardDto } from './card.dto.js';
-import { Card } from './card.schema.js';
+import { Card, RESULT_HISTORY } from './card.schema.js';
 
 export interface ListOptions {
   page?: number;
   limit?: number;
   search?: string;
   ids?: string[];
+  difficult?: boolean;
 }
+
+export type StudyMode = 'due' | 'all' | 'difficult';
+
+/** At most this many earlier-missed words are mixed into a normal batch. */
+export const MAX_MIXED_IN = 8;
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 @Injectable()
-export class CardsService {
+export class CardsService implements OnModuleInit {
   constructor(
     @InjectModel(Card.name) private readonly cards: Model<Card>,
     private readonly decks: DecksService,
   ) {}
 
+  /** Cards reviewed before wrong answers were counted get their count filled in once. */
+  async onModuleInit() {
+    await this.cards.updateMany({ wrongCount: { $exists: false } }, [
+      { $set: { wrongCount: { $max: [{ $subtract: ['$reviewCount', '$correctCount'] }, 0] } } },
+    ], { updatePipeline: true });
+  }
+
   async listForDeck(deckId: string, owner: string, opts: ListOptions = {}) {
     await this.decks.findOne(deckId, owner);
     const filter: QueryFilter<Card> = { deck: deckId, owner };
     if (opts.ids) filter._id = { $in: opts.ids.filter((id) => isValidObjectId(id)) };
+    if (opts.difficult) filter.difficult = true;
     if (opts.search) {
       const re = new RegExp(escapeRegex(opts.search), 'i');
       filter.$or = [{ german: re }, { meaning: re }, { plural: re }];
@@ -43,15 +57,62 @@ export class CardsService {
   }
 
   /**
-   * Cards to study now. Due cards come first (oldest due first). With
-   * `all=true` you can practise the whole deck even when nothing is due.
+   * Cards to study now.
+   * - `due`: due cards (oldest first), with up to 8 words you got wrong before
+   *   slipped in. See `mixInMissed`.
+   * - `all`: the whole deck, even when nothing is due.
+   * - `difficult`: only words you flagged as difficult.
    */
-  async studyQueue(deckId: string, owner: string, limit: number, all: boolean) {
+  async studyQueue(deckId: string, owner: string, limit: number, mode: StudyMode) {
     await this.decks.findOne(deckId, owner);
-    const filter = all
-      ? { deck: deckId, owner }
-      : { deck: deckId, owner, dueAt: { $lte: new Date() } };
-    return this.cards.find(filter).sort({ dueAt: 1 }).limit(limit).lean();
+    const base = { deck: deckId, owner };
+    if (mode === 'all') return this.cards.find(base).sort({ dueAt: 1 }).limit(limit).lean();
+    if (mode === 'difficult') {
+      return this.cards.find({ ...base, difficult: true }).sort({ dueAt: 1 }).limit(limit).lean();
+    }
+
+    const missed = await this.mixInMissed(deckId, owner, Math.min(MAX_MIXED_IN, Math.floor(limit / 2)));
+    const due = await this.cards
+      .find({ ...base, dueAt: { $lte: new Date() }, _id: { $nin: missed.map((c) => c._id) } })
+      .sort({ dueAt: 1 })
+      .limit(limit - missed.length)
+      .lean();
+    const queue: (Card & { _id: Types.ObjectId; mixedIn?: boolean })[] = due;
+    return spread(queue, missed.map((c) => ({ ...c, mixedIn: true })));
+  }
+
+  /**
+   * Picks words answered wrong before, to slip into a batch.
+   * Each word gets in with a chance equal to its wrong-answer ratio
+   * (wrong / answers), so a word you always miss shows up almost every time
+   * and one you missed once out of ten rarely does. If more than `max` get
+   * in, the ones kept are a weighted random sample (Efraimidis–Spirakis:
+   * smallest -ln(u) / weight wins), so higher ratios still win more often.
+   * Runs as one aggregation over the deck's missed words only, using the
+   * { deck, wrongCount } index.
+   */
+  private async mixInMissed(deckId: string, owner: string, max: number) {
+    if (max <= 0) return [];
+    const ratio = { $divide: ['$wrongCount', { $max: ['$reviewCount', 1] }] };
+    return this.cards.aggregate<Card & { _id: Types.ObjectId }>([
+      {
+        $match: {
+          deck: new Types.ObjectId(deckId),
+          owner: new Types.ObjectId(owner),
+          wrongCount: { $gt: 0 },
+        },
+      },
+      { $addFields: { _ratio: ratio, _u: { $rand: {} } } },
+      { $match: { $expr: { $lt: ['$_u', '$_ratio'] } } },
+      {
+        $addFields: {
+          _key: { $divide: [{ $multiply: [-1, { $ln: { $max: [{ $rand: {} }, 1e-12] } }] }, '$_ratio'] },
+        },
+      },
+      { $sort: { _key: 1 } },
+      { $limit: max },
+      { $project: { _ratio: 0, _u: 0, _key: 0 } },
+    ]);
   }
 
   async create(deckId: string, dto: CreateCardDto, owner: string) {
@@ -87,6 +148,8 @@ export class CardsService {
     card.lastReviewedAt = now;
     card.reviewCount += 1;
     if (known) card.correctCount += 1;
+    else card.wrongCount += 1;
+    card.results = [...card.results, { at: now, known }].slice(-RESULT_HISTORY);
     return card.save();
   }
 }
@@ -95,4 +158,14 @@ export class CardsService {
 function normalizeArticle(dto: Pick<CreateCardDto, 'article' | 'wordType'>) {
   const isNoun = (dto.wordType ?? 'noun') === 'noun';
   return isNoun ? (dto.article ?? null) : null;
+}
+
+/** Places `extra` at random positions in `items`, never first. */
+export function spread<T>(items: T[], extra: T[], random = Math.random): T[] {
+  const out = [...items];
+  for (const e of extra) {
+    const at = out.length === 0 ? 0 : 1 + Math.floor(random() * out.length);
+    out.splice(at, 0, e);
+  }
+  return out;
 }

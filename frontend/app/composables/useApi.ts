@@ -1,4 +1,4 @@
-import type { Card, CardInput, CardPage, Deck, DeckExport, DeckSummary } from '~/types'
+import type { Card, CardInput, CardPage, Deck, DeckExport, DeckSummary, StudyMode } from '~/types'
 
 interface Session {
   token: string
@@ -42,23 +42,36 @@ export function useApi() {
       }),
 
     listCards: (deckId: string) => api<Card[]>(`/decks/${deckId}/cards`),
-    listCardsPage: (deckId: string, opts: { page: number; limit: number; search?: string }) =>
+    listCardsPage: (
+      deckId: string,
+      opts: { page: number; limit: number; search?: string; difficult?: boolean },
+    ) =>
       api<CardPage>(`/decks/${deckId}/cards`, {
-        query: { page: opts.page, limit: opts.limit, search: opts.search || undefined },
+        query: {
+          page: opts.page,
+          limit: opts.limit,
+          search: opts.search || undefined,
+          difficult: opts.difficult || undefined,
+        },
       }),
     cardsByIds: (deckId: string, ids: string[]) =>
       api<Card[]>(`/decks/${deckId}/cards`, { query: { ids: ids.join(',') } }),
-    studyQueue: (deckId: string, opts: { limit?: number; all?: boolean } = {}) =>
+    studyQueue: (deckId: string, opts: { limit?: number; mode?: StudyMode } = {}) =>
       api<Card[]>(`/decks/${deckId}/study`, {
-        query: { limit: opts.limit ?? 20, all: opts.all ?? false },
+        query: { limit: opts.limit ?? 20, mode: opts.mode ?? 'due' },
       }),
     createCard: (deckId: string, body: CardInput) =>
       api<Card>(`/decks/${deckId}/cards`, { method: 'POST', body }),
-    updateCard: (id: string, body: Partial<CardInput>) =>
+    updateCard: (id: string, body: Partial<CardInput> & { difficult?: boolean }) =>
       api<Card>(`/cards/${id}`, { method: 'PATCH', body }),
     deleteCard: (id: string) => api(`/cards/${id}`, { method: 'DELETE' }),
     reviewCard: (id: string, known: boolean) =>
       api<Card>(`/cards/${id}/review`, { method: 'POST', body: { known } }),
+    features: () => api<{ imageGeneration: boolean }>('/features'),
+    generateImage: (
+      word: Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning' | 'example'>,
+      signal?: AbortSignal,
+    ) => api<{ image: string }>('/cards/generate-image', { method: 'POST', body: word, signal }),
   }
 }
 

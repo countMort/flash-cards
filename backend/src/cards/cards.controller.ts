@@ -4,6 +4,7 @@ import {
   DefaultValuePipe,
   Delete,
   Get,
+  HttpCode,
   Param,
   ParseBoolPipe,
   ParseIntPipe,
@@ -13,12 +14,17 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import type { AuthUser } from '../auth/current-user.decorator.js';
-import { CreateCardDto, ReviewCardDto, UpdateCardDto } from './card.dto.js';
+import { CreateCardDto, GenerateImageDto, ReviewCardDto, UpdateCardDto } from './card.dto.js';
 import { CardsService } from './cards.service.js';
+import type { StudyMode } from './cards.service.js';
+import { ImageGenService } from './image-gen.service.js';
 
 @Controller()
 export class CardsController {
-  constructor(private readonly cards: CardsService) {}
+  constructor(
+    private readonly cards: CardsService,
+    private readonly images: ImageGenService,
+  ) {}
 
   /**
    * Without `limit`, returns every card as an array. With `limit`, returns one
@@ -33,12 +39,14 @@ export class CardsController {
     @Query('limit', new ParseIntPipe({ optional: true })) limit?: number,
     @Query('search') search?: string,
     @Query('ids') ids?: string,
+    @Query('difficult', new DefaultValuePipe(false), ParseBoolPipe) difficult?: boolean,
   ) {
     return this.cards.listForDeck(deckId, user.id, {
       page: Math.max(page, 1),
       limit: limit === undefined ? undefined : Math.min(Math.max(limit, 1), 100),
       search: search?.trim() || undefined,
       ids: ids ? ids.split(',').filter(Boolean).slice(0, 200) : undefined,
+      difficult,
     });
   }
 
@@ -48,8 +56,17 @@ export class CardsController {
     @CurrentUser() user: AuthUser,
     @Query('limit', new DefaultValuePipe(20), ParseIntPipe) limit: number,
     @Query('all', new DefaultValuePipe(false), ParseBoolPipe) all: boolean,
+    @Query('mode') mode?: string,
   ) {
-    return this.cards.studyQueue(deckId, user.id, Math.min(Math.max(limit, 1), 200), all);
+    const m: StudyMode = mode === 'all' || mode === 'difficult' ? mode : all ? 'all' : 'due';
+    return this.cards.studyQueue(deckId, user.id, Math.min(Math.max(limit, 1), 200), m);
+  }
+
+  /** Draws a picture for a word with an AI image model. Returns `{ image }` as a data URL. */
+  @Post('cards/generate-image')
+  @HttpCode(200)
+  generateImage(@Body() dto: GenerateImageDto) {
+    return this.images.generate(dto);
   }
 
   @Post('decks/:deckId/cards')

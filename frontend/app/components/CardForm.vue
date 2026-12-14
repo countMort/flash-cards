@@ -46,6 +46,26 @@ async function pickImage(e: Event) {
   }
 }
 
+const imageGen = useImageGen()
+onMounted(() => imageGen.checkEnabled())
+const generating = ref(false)
+
+async function generateImage() {
+  if (!form.german.trim()) {
+    imageError.value = 'Type the German word first'
+    return
+  }
+  imageError.value = ''
+  generating.value = true
+  try {
+    form.image = await imageGen.generate(form)
+  } catch (err) {
+    imageError.value = apiError(err)
+  } finally {
+    generating.value = false
+  }
+}
+
 function askImageUrl() {
   const url = prompt('Image link (https://…)')?.trim()
   if (!url) return
@@ -115,6 +135,17 @@ function submit() {
             {{ form.image ? 'Change picture' : 'Upload picture' }}
           </button>
           <button type="button" class="btn btn--small" @click="askImageUrl">Use a link</button>
+          <button
+            v-if="imageGen.enabled.value"
+            type="button"
+            class="btn btn--small"
+            :disabled="generating"
+            title="Draw a picture for this word with AI"
+            @click="generateImage"
+          >
+            <span v-if="generating" class="spinner" aria-hidden="true" />
+            {{ generating ? 'Drawing…' : form.image ? '✨ Draw a new one' : '✨ Generate with AI' }}
+          </button>
           <button v-if="form.image" type="button" class="btn btn--small btn--danger" @click="form.image = ''">
             Remove
           </button>
@@ -125,7 +156,7 @@ function submit() {
       <span v-if="imageError" class="error">{{ imageError }}</span>
     </div>
     <div class="actions">
-      <button type="submit" class="btn btn--primary" :disabled="busy">
+      <button type="submit" class="btn btn--primary" :disabled="busy || generating">
         {{ submitLabel ?? 'Add card' }}
       </button>
       <button v-if="initial" type="button" class="btn" @click="emit('cancel')">Cancel</button>

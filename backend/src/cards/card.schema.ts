@@ -65,8 +65,32 @@ export class Card {
 
   @Prop({ default: 0 })
   correctCount: number;
+
+  @Prop({ default: 0 })
+  wrongCount: number;
+
+  /** The most recent answers, newest last (at most RESULT_HISTORY). */
+  @Prop({
+    type: [{ _id: false, at: { type: Date, required: true }, known: { type: Boolean, required: true } }],
+    default: [],
+  })
+  results: CardResult[];
+
+  /** Flagged by the learner as a difficult word. */
+  @Prop({ default: false })
+  difficult: boolean;
 }
+
+export interface CardResult {
+  at: Date;
+  known: boolean;
+}
+
+/** How many past answers each card keeps. */
+export const RESULT_HISTORY = 20;
 
 export type CardDocument = HydratedDocument<Card>;
 export const CardSchema = SchemaFactory.createForClass(Card);
 CardSchema.index({ deck: 1, dueAt: 1 });
+CardSchema.index({ deck: 1, wrongCount: 1 });
+CardSchema.index({ deck: 1, difficult: 1 });

@@ -25,6 +25,9 @@ const importInput = ref<HTMLInputElement>()
 const importMessage = ref('')
 const importError = ref('')
 const importing = ref<string | null>(null)
+const imageGen = useImageGen()
+onMounted(() => imageGen.checkEnabled())
+const drawMissing = ref(false)
 
 async function importFile(e: Event) {
   const file = (e.target as HTMLInputElement).files?.[0]
@@ -38,6 +41,15 @@ async function importFile(e: Event) {
     const res = await api.importDeck(data)
     importMessage.value = `Imported “${res.name}” with ${res.imported} cards.`
     await refresh()
+    if (drawMissing.value) {
+      const missing = data.cards.filter((c) => !c.image).length
+      if (missing && !imageGen.job.value?.running) {
+        importMessage.value += ` Drawing pictures for ${missing} card${missing === 1 ? '' : 's'} without one.`
+        imageGen.fillMissing(res._id, res.name)
+      } else if (missing) {
+        importMessage.value += ' Pictures are already being drawn for another deck; use “Pictures for missing” on this deck later.'
+      }
+    }
   } catch (err) {
     importError.value = apiError(err)
   } finally {
@@ -89,6 +101,7 @@ const totals = computed(() => ({
           <span><b>{{ d.dueCards }}</b> due</span>
           <span><b>{{ d.learnedCards }}</b> learned</span>
           <span><b>{{ d.totalCards }}</b> cards</span>
+          <span v-if="d.difficultCards"><b>{{ d.difficultCards }}</b> difficult</span>
         </div>
         <div class="progress" :title="`${d.learnedCards} of ${d.totalCards} learned`">
           <div
@@ -138,6 +151,10 @@ const totals = computed(() => ({
           A <b>.json</b> file exported from here, or a <b>.csv</b> with columns
           german, article, meaning, example (a header row is optional).
         </p>
+        <label v-if="imageGen.enabled.value" class="toggle small">
+          <input v-model="drawMissing" type="checkbox" />
+          Draw AI pictures for words without one
+        </label>
         <input ref="importInput" type="file" accept=".json,.csv,application/json,text/csv" hidden @change="importFile" />
         <p v-if="importMessage" class="small">{{ importMessage }}</p>
         <p v-if="importError" class="error small">{{ importError }}</p>

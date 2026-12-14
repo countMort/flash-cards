@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Card } from '~/types'
+import type { Card, StudyMode } from '~/types'
 
 const route = useRoute()
 const id = route.params.id as string
@@ -10,7 +10,7 @@ const queue = ref<Card[]>([])
 const flipped = ref(false)
 const reverse = ref(false)
 const loading = ref(true)
-const practiseAll = ref(false)
+const mode = ref<StudyMode>(route.query.mode === 'difficult' ? 'difficult' : 'due')
 const stats = reactive({ known: 0, again: 0, seen: new Set<string>() })
 const sessionSize = ref(0)
 
@@ -24,11 +24,16 @@ interface SavedSession {
   known: number
   again: number
   seen: string[]
-  all: boolean
+  /** Older saves have `all` instead of `mode`. */
+  mode?: StudyMode
+  all?: boolean
   savedAt: number
 }
 const SESSION_TTL_MS = 12 * 60 * 60 * 1000
-const storageKey = computed(() => `deutsch-karten:study:${user.value?.username}:${id}`)
+// Difficult-word sessions are kept apart from normal ones.
+const storageKey = computed(
+  () => `deutsch-karten:study:${user.value?.username}:${id}${mode.value === 'difficult' ? ':difficult' : ''}`,
+)
 
 function saveSession() {
   if (!queue.value.length) return clearSession()
@@ -38,7 +43,7 @@ function saveSession() {
     known: stats.known,
     again: stats.again,
     seen: [...stats.seen],
-    all: practiseAll.value,
+    mode: mode.value,
     savedAt: Date.now(),
   }
   localStorage.setItem(storageKey.value, JSON.stringify(data))
@@ -75,7 +80,7 @@ async function resume(): Promise<boolean> {
   deckName.value = deck.name
   queue.value = restored
   sessionSize.value = saved.size
-  practiseAll.value = saved.all
+  mode.value = saved.mode ?? (saved.all ? 'all' : mode.value)
   stats.known = saved.known
   stats.again = saved.again
   stats.seen = new Set(saved.seen)
@@ -87,7 +92,7 @@ async function resume(): Promise<boolean> {
 
 function startOver() {
   clearSession()
-  load(practiseAll.value)
+  load(mode.value)
 }
 
 // Remember the "Show meaning first" choice too.
@@ -96,16 +101,16 @@ watch(reverse, (v) => localStorage.setItem('deutsch-karten:reverse', v ? '1' : '
 const current = computed(() => queue.value[0])
 const done = computed(() => !loading.value && sessionSize.value > 0 && !current.value)
 
-async function load(all = false) {
+async function load(m: StudyMode = mode.value) {
   loading.value = true
   resumed.value = false
-  practiseAll.value = all
+  mode.value = m
   const [deck, cards] = await Promise.all([
     api.getDeck(id),
-    api.studyQueue(id, { limit: 20, all }),
+    api.studyQueue(id, { limit: 20, mode: m }),
   ])
   deckName.value = deck.name
-  queue.value = all ? shuffle(cards) : cards
+  queue.value = m === 'due' ? cards : shuffle(cards)
   sessionSize.value = cards.length
   stats.known = 0
   stats.again = 0
@@ -137,21 +142,47 @@ async function answer(known: boolean) {
   }
   stats.seen.add(card._id)
   saveSession()
-  await api.reviewCard(card._id, known)
+  const saved = await api.reviewCard(card._id, known)
+  syncCard(saved)
 }
+
+/** Updates every copy of a card in the queue (it can be in there twice). */
+function syncCard(saved: Card) {
+  queue.value = queue.value.map((c) => (c._id === saved._id ? { ...saved, mixedIn: c.mixedIn } : c))
+}
+
+const flagging = ref(false)
+async function toggleDifficult() {
+  const card = current.value
+  if (!card || flagging.value) return
+  flagging.value = true
+  try {
+    syncCard(await api.updateCard(card._id, { difficult: !card.difficult }))
+  } finally {
+    flagging.value = false
+  }
+}
+
+/** "✓ 4 · ✗ 2" for the current card. */
+const record = computed(() => {
+  const c = current.value
+  if (!c?.reviewCount) return 'New word'
+  return `✓ ${c.correctCount} · ✗ ${c.wrongCount ?? c.reviewCount - c.correctCount}`
+})
 
 function onKey(e: KeyboardEvent) {
   if ((e.target as HTMLElement)?.tagName === 'INPUT') return
   if (e.code === 'Space') {
     e.preventDefault()
     flipped.value = !flipped.value
-  } else if (e.key === 'ArrowRight' || e.key === '2') answer(true)
+  } else if (e.key === 'f' || e.key === 'F') toggleDifficult()
+  else if (e.key === 'ArrowRight' || e.key === '2') answer(true)
   else if (e.key === 'ArrowLeft' || e.key === '1') answer(false)
 }
 
 onMounted(async () => {
   reverse.value = localStorage.getItem('deutsch-karten:reverse') === '1'
-  if (!(await resume())) load()
+  if (!(await resume())) load(mode.value)
   window.addEventListener('keydown', onKey)
 })
 onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
@@ -162,7 +193,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
     <div class="hero hero--row">
       <div>
         <NuxtLink :to="`/decks/${id}`" class="muted small">← {{ deckName || 'Deck' }}</NuxtLink>
-        <h1>Study</h1>
+        <h1>{{ mode === 'difficult' ? 'Difficult words' : 'Study' }}</h1>
       </div>
       <label class="toggle">
         <input v-model="reverse" type="checkbox" />
@@ -172,10 +203,16 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 
     <p v-if="loading" class="muted">Loading…</p>
 
+    <div v-else-if="!sessionSize && mode === 'difficult'" class="panel center">
+      <h2>No difficult words yet</h2>
+      <p class="muted">Flag a word with ⚑ while studying, or in the card list, to practise it here.</p>
+      <button class="btn btn--primary" @click="load('due')">Study the deck</button>
+    </div>
+
     <div v-else-if="!sessionSize" class="panel center">
       <h2>Nothing due right now 🎉</h2>
       <p class="muted">Come back later, or practise the whole deck anyway.</p>
-      <button class="btn btn--primary" @click="load(true)">Practise all cards</button>
+      <button class="btn btn--primary" @click="load('all')">Practise all cards</button>
     </div>
 
     <div v-else-if="done" class="panel center">
@@ -185,7 +222,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         to repeat
       </p>
       <div class="actions center">
-        <button class="btn btn--primary" @click="load(practiseAll)">Another round</button>
+        <button class="btn btn--primary" @click="load(mode)">Another round</button>
         <NuxtLink to="/" class="btn">Back to decks</NuxtLink>
       </div>
     </div>
@@ -202,6 +239,23 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         Picked up where you left off.
         <button class="btn btn--small" @click="startOver">Start over</button>
       </p>
+
+      <div class="study-meta">
+        <span class="small muted" :title="'Your answers for this word'">{{ record }}</span>
+        <span v-if="current.mixedIn" class="tag tag--review" title="You got this word wrong before">
+          ↺ Review
+        </span>
+        <button
+          class="btn btn--small flag-btn"
+          :class="{ 'is-on': current.difficult }"
+          :disabled="flagging"
+          :aria-pressed="current.difficult"
+          title="Flag as difficult (F)"
+          @click="toggleDifficult"
+        >
+          ⚑ {{ current.difficult ? 'Difficult' : 'Mark difficult' }}
+        </button>
+      </div>
 
       <FlipCard
         :key="current._id + queue.length"

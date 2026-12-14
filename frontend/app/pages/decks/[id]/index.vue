@@ -17,6 +17,8 @@ const page = ref(0)
 const loadingMore = ref(false)
 const listError = ref('')
 const search = ref('')
+const onlyDifficult = ref(false)
+const difficultCount = ref(0)
 const allLoaded = computed(() => page.value > 0 && cards.value.length >= total.value)
 let requestId = 0
 
@@ -30,6 +32,7 @@ async function loadMore() {
       page: page.value + 1,
       limit: PAGE_SIZE,
       search: search.value.trim(),
+      difficult: onlyDifficult.value,
     })
     if (myRequest !== requestId) return // a newer search started meanwhile
     cards.value.push(...res.items)
@@ -56,11 +59,19 @@ watch(search, () => {
   clearTimeout(searchTimer)
   searchTimer = setTimeout(resetList, 300)
 })
+watch(onlyDifficult, resetList)
+
+async function countDifficult() {
+  const res = await api.listCardsPage(id, { page: 1, limit: 1, difficult: true }).catch(() => null)
+  difficultCount.value = res?.total ?? 0
+}
 
 const sentinel = ref<HTMLElement>()
 let observer: IntersectionObserver | undefined
 onMounted(() => {
   loadMore()
+  countDifficult()
+  imageGen.checkEnabled()
   observer = new IntersectionObserver(
     (entries) => {
       if (entries.some((e) => e.isIntersecting)) loadMore()
@@ -98,10 +109,43 @@ async function add(input: CardInput) {
 }
 
 async function save(card: Card, input: CardInput) {
-  const updated = await api.updateCard(card._id, input)
-  const i = cards.value.findIndex((c) => c._id === card._id)
-  if (i >= 0) cards.value[i] = updated
+  replaceCard(await api.updateCard(card._id, input))
   editing.value = null
+}
+
+function replaceCard(updated: Card) {
+  const i = cards.value.findIndex((c) => c._id === updated._id)
+  if (i >= 0) cards.value[i] = updated
+}
+
+async function toggleDifficult(card: Card) {
+  const updated = await api.updateCard(card._id, { difficult: !card.difficult })
+  difficultCount.value += updated.difficult ? 1 : -1
+  if (onlyDifficult.value && !updated.difficult) {
+    cards.value = cards.value.filter((c) => c._id !== card._id)
+    total.value--
+  } else replaceCard(updated)
+}
+
+const imageGen = useImageGen()
+const imagesRunning = computed(() => !!imageGen.job.value?.running)
+
+async function generateMissing() {
+  const missing = await api.listCards(id).then((all) => all.filter((c) => !c.image).length)
+  if (!missing) {
+    alert('Every card in this deck already has a picture.')
+    return
+  }
+  const ok = confirm(
+    `Draw AI pictures for ${missing} card${missing === 1 ? '' : 's'} without one? ` +
+      'Each picture counts against your Gemini quota. You can stop at any time.',
+  )
+  if (ok) imageGen.fillMissing(id, deck.value?.name ?? 'deck', replaceCard)
+}
+
+function record(c: Card) {
+  if (!c.reviewCount) return ''
+  return `✓ ${c.correctCount} ✗ ${c.wrongCount ?? c.reviewCount - c.correctCount}`
 }
 
 async function remove(card: Card) {
@@ -147,6 +191,23 @@ function dueLabel(c: Card) {
         </div>
         <div class="actions">
           <NuxtLink :to="`/decks/${id}/study`" class="btn btn--primary">Study</NuxtLink>
+          <NuxtLink
+            :to="{ path: `/decks/${id}/study`, query: { mode: 'difficult' } }"
+            class="btn"
+            :class="{ 'is-disabled': !difficultCount }"
+            title="Practise only the words you flagged as difficult"
+          >
+            ⚑ Difficult ({{ difficultCount }})
+          </NuxtLink>
+          <button
+            v-if="imageGen.enabled.value"
+            class="btn"
+            :disabled="imagesRunning"
+            title="Draw AI pictures for cards that have none"
+            @click="generateMissing"
+          >
+            ✨ Pictures for missing
+          </button>
           <button class="btn" title="Full backup with pictures, for importing again" @click="exportJson">
             Export JSON
           </button>
@@ -166,7 +227,13 @@ function dueLabel(c: Card) {
       <section class="panel">
         <div class="hero--row">
           <h2>Cards ({{ total }})</h2>
-          <input v-model="search" class="search" placeholder="Search…" />
+          <div class="list-tools">
+            <label class="toggle small">
+              <input v-model="onlyDifficult" type="checkbox" />
+              Difficult only
+            </label>
+            <input v-model="search" class="search" placeholder="Search…" />
+          </div>
         </div>
         <ul class="card-list">
           <li v-for="c in cards" :key="c._id">
@@ -192,6 +259,16 @@ function dueLabel(c: Card) {
                   <i v-for="n in 5" :key="n" :class="{ on: n <= c.box }" />
                 </span>
                 <span class="small muted">{{ dueLabel(c) }}</span>
+                <span v-if="record(c)" class="small muted" title="Right and wrong answers">{{ record(c) }}</span>
+                <button
+                  class="btn btn--small flag-btn"
+                  :class="{ 'is-on': c.difficult }"
+                  :aria-pressed="c.difficult"
+                  :title="c.difficult ? 'Unflag as difficult' : 'Flag as difficult'"
+                  @click="toggleDifficult(c)"
+                >
+                  ⚑
+                </button>
                 <button class="btn btn--small" @click="editing = c._id">Edit</button>
                 <button class="btn btn--small btn--danger" @click="remove(c)">Delete</button>
               </div>

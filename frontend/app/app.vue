@@ -15,6 +15,7 @@ const { user, logout } = useAuth()
       </div>
     </header>
     <main class="container">
+      <ImageJobBanner />
       <NuxtPage />
     </main>
   </div>

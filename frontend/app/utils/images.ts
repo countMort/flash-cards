@@ -35,3 +35,16 @@ export async function imageFileToDataUrl(file: File): Promise<string> {
   canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
   return canvas.toDataURL('image/webp', 0.85)
 }
+
+/** Shrinks a raster image data URL to a small WebP. SVGs are kept as they are. */
+export async function shrinkDataUrl(dataUrl: string, maxSide = 512): Promise<string> {
+  if (dataUrl.startsWith('data:image/svg+xml')) return dataUrl
+  const blob = await (await fetch(dataUrl)).blob()
+  const bitmap = await createImageBitmap(blob)
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height))
+  const canvas = document.createElement('canvas')
+  canvas.width = Math.round(bitmap.width * scale)
+  canvas.height = Math.round(bitmap.height * scale)
+  canvas.getContext('2d')!.drawImage(bitmap, 0, 0, canvas.width, canvas.height)
+  return canvas.toDataURL('image/webp', 0.85)
+}

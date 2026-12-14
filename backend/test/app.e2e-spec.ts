@@ -216,4 +216,84 @@ describe('Flash card API (e2e)', () => {
       .countDocuments({ deck: new Types.ObjectId(deck._id) });
     expect(cards).toBe(0);
   });
+
+  it('records answers, flags difficult words and studies them alone', async () => {
+    const auth = await signUp('jonas');
+    const deck = (await http().get('/decks').set('Authorization', auth)).body[0];
+    const [a, b] = (
+      await http().get(`/decks/${deck._id}/study?limit=2`).set('Authorization', auth)
+    ).body;
+
+    await http().post(`/cards/${a._id}/review`).set('Authorization', auth).send({ known: false });
+    const res = await http()
+      .post(`/cards/${a._id}/review`)
+      .set('Authorization', auth)
+      .send({ known: true })
+      .expect(201);
+    expect(res.body).toMatchObject({ reviewCount: 2, correctCount: 1, wrongCount: 1 });
+    expect(res.body.results.map((r: { known: boolean }) => r.known)).toEqual([false, true]);
+
+    await http()
+      .patch(`/cards/${b._id}`)
+      .set('Authorization', auth)
+      .send({ difficult: true })
+      .expect(200);
+    const hard = await http()
+      .get(`/decks/${deck._id}/study?mode=difficult`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(hard.body.map((c: { _id: string }) => c._id)).toEqual([b._id]);
+    const listed = await http()
+      .get(`/decks/${deck._id}/cards?difficult=true&limit=10`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(listed.body.total).toBe(1);
+    const summary = (await http().get('/decks').set('Authorization', auth)).body[0];
+    expect(summary.difficultCards).toBe(1);
+  });
+
+  it('slips at most 8 often-missed words into a normal batch', async () => {
+    const auth = await signUp('karl');
+    const deck = (await http().get('/decks').set('Authorization', auth)).body[0];
+    const cards = app.get<Connection>(getConnectionToken()).collection('cards');
+    const deckId = new Types.ObjectId(deck._id);
+    // Every card was missed every time, but none is due: only mixed-in words can show.
+    await cards.updateMany(
+      { deck: deckId },
+      { $set: { reviewCount: 4, wrongCount: 4, dueAt: new Date(Date.now() + 86_400_000) } },
+    );
+    const missed = await cards.find({ deck: deckId }).limit(10).toArray();
+    const queue = await http()
+      .get(`/decks/${deck._id}/study?limit=20`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(queue.body).toHaveLength(8);
+    expect(queue.body.every((c: { mixedIn?: boolean }) => c.mixedIn)).toBe(true);
+
+    // Words never missed are never mixed in; due words fill the rest of the batch.
+    await cards.updateMany({ deck: deckId }, { $set: { wrongCount: 0, dueAt: new Date(0) } });
+    await cards.updateMany(
+      { _id: { $in: missed.slice(0, 3).map((c) => c._id) } },
+      { $set: { wrongCount: 4, dueAt: new Date(Date.now() + 86_400_000) } },
+    );
+    const mixed = await http()
+      .get(`/decks/${deck._id}/study?limit=20`)
+      .set('Authorization', auth)
+      .expect(200);
+    expect(mixed.body).toHaveLength(20);
+    expect(mixed.body.filter((c: { mixedIn?: boolean }) => c.mixedIn)).toHaveLength(3);
+    expect(mixed.body[0].mixedIn).toBeFalsy();
+  });
+
+  it('reports image generation as off without an API key', async () => {
+    delete process.env.GEMINI_API_KEY;
+    const features = await http().get('/features').expect(200);
+    expect(features.body).toEqual({ imageGeneration: false });
+    const auth = await signUp('lena');
+    await http()
+      .post('/cards/generate-image')
+      .set('Authorization', auth)
+      .send({ german: 'Hund', article: 'der', meaning: 'dog' })
+      .expect(503);
+  });
 });

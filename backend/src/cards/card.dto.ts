@@ -59,6 +59,10 @@ export class CreateCardDto {
     message: 'image must be an SVG, PNG, JPEG, WebP or GIF file, or an image link',
   })
   image?: string;
+
+  @IsOptional()
+  @IsBoolean()
+  difficult?: boolean;
 }
 
 export class UpdateCardDto extends PartialType(CreateCardDto) {}
@@ -66,4 +70,30 @@ export class UpdateCardDto extends PartialType(CreateCardDto) {}
 export class ReviewCardDto {
   @IsBoolean()
   known: boolean;
+}
+
+export class GenerateImageDto {
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(100)
+  german: string;
+
+  @IsOptional()
+  @ValidateIf((_, v) => v !== null)
+  @IsIn(ARTICLES)
+  article?: Article | null;
+
+  @IsOptional()
+  @IsIn(WORD_TYPES)
+  wordType?: WordType;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  meaning?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  example?: string;
 }

@@ -199,3 +199,38 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
 }
 @keyframes spin { to { transform: rotate(360deg); } }
 .deck .actions .btn--icon { margin-left: auto; padding: 0.55rem 0.7rem; }
+
+/* Results, difficult flags and AI pictures */
+.study-meta {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin: 0.25rem 0 0.75rem;
+}
+.tag {
+  display: inline-block;
+  padding: 0.1rem 0.5rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+.tag--review { background: color-mix(in srgb, #e0a100 20%, transparent); color: #b07d00; }
+.flag-btn.is-on {
+  background: color-mix(in srgb, var(--again) 15%, var(--surface));
+  border-color: var(--again);
+  color: var(--again);
+}
+.list-tools { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.job-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.6rem 0.9rem;
+  margin-bottom: 1rem;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--surface));
+}
