@@ -234,3 +234,4 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
   background: color-mix(in srgb, var(--accent) 10%, var(--surface));
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--surface));
 }
+.install-btn { margin-left: auto; margin-right: 0.6rem; }
