@@ -8,7 +8,7 @@ import type { GenerateImageDto } from './card.dto.js';
 
 const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
 /** A cheap, fast text model writes the picture as SVG code. Set GEMINI_MODEL to switch. */
-export const DEFAULT_MODEL = 'gemini-3.1-flash-lite';
+export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 /** Anything bigger than this is not a simple flash card picture. */
 const MAX_SVG_CHARS = 150_000;
 
