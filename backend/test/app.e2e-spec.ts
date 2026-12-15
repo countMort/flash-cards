@@ -7,6 +7,7 @@ import { Connection, Types } from 'mongoose';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from './../src/app.module.js';
+import { CardsService } from './../src/cards/cards.service.js';
 
 // Needs a running MongoDB. Uses a separate database that is dropped afterwards.
 process.env.MONGODB_URI =
@@ -246,6 +247,17 @@ describe('Flash card API (e2e)', () => {
       expect.objectContaining({ german: 'Hund', examples: [{ text: 'Der Hund bellt.', translation: 'The dog barks.' }] }),
     );
     expect(exported.body.cards[0]).not.toHaveProperty('example');
+
+    // Cards saved before this change are moved to the new format on startup.
+    const raw = app.get<Connection>(getConnectionToken()).collection('cards');
+    const old = await raw.insertOne({
+      deck: new Types.ObjectId(imported.body._id), owner: (await raw.findOne({ german: 'Hund' }))!.owner,
+      german: 'Brot', meaning: 'bread', example: ' Ich kaufe Brot. ', exampleTranslation: 'I buy bread.',
+    });
+    await app.get(CardsService).onModuleInit();
+    const moved = await raw.findOne({ _id: old.insertedId });
+    expect(moved).toMatchObject({ examples: [{ text: 'Ich kaufe Brot.', translation: 'I buy bread.' }] });
+    expect(moved).not.toHaveProperty('example');
   });
 
   it('pages, searches and fetches cards by id', async () => {

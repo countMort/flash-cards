@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model, Types } from 'mongoose';
 import type { QueryFilter } from 'mongoose';
@@ -6,6 +6,7 @@ import { DecksService } from '../decks/decks.service.js';
 import { review } from '../srs/leitner.js';
 import { cardFields, CreateCardDto, UpdateCardDto } from './card.dto.js';
 import { Card, RESULT_HISTORY } from './card.schema.js';
+import { LEGACY_EXAMPLE_FILTER, MIGRATE_EXAMPLES_PIPELINE } from './migrate-examples.js';
 
 export interface ListOptions {
   page?: number;
@@ -36,6 +37,13 @@ export class CardsService implements OnModuleInit {
     await this.cards.updateMany({ wrongCount: { $exists: false } }, [
       { $set: { wrongCount: { $max: [{ $subtract: ['$reviewCount', '$correctCount'] }, 0] } } },
     ], { updatePipeline: true });
+    const moved = await this.cards.updateMany(LEGACY_EXAMPLE_FILTER, MIGRATE_EXAMPLES_PIPELINE, {
+      updatePipeline: true,
+      strict: false,
+    });
+    if (moved.modifiedCount) {
+      new Logger('CardsService').log(`Moved ${moved.modifiedCount} cards to the new examples format`);
+    }
   }
 
   async listForDeck(deckId: string, owner: string, opts: ListOptions = {}) {
