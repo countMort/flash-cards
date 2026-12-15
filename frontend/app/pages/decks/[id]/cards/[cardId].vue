@@ -5,6 +5,11 @@ const route = useRoute()
 const deckId = route.params.id as string
 const cardId = route.params.cardId as string
 const api = useApi()
+/** Where to go after saving: back to a study session, or to the deck. */
+const back = computed(() => {
+  const b = route.query.back
+  return typeof b === 'string' && b.startsWith(`/decks/${deckId}`) ? b : `/decks/${deckId}`
+})
 
 const card = ref<Card | null>(null)
 const deckName = ref('')
@@ -30,7 +35,7 @@ async function save(input: CardInput) {
   try {
     card.value = await api.updateCard(card.value._id, input)
     saved.value = true
-    await navigateTo(`/decks/${deckId}`)
+    await navigateTo(back.value)
   } catch (e) {
     error.value = apiError(e)
   } finally {
@@ -41,7 +46,7 @@ async function save(input: CardInput) {
 async function remove() {
   if (!card.value || !confirm(`Delete “${card.value.german}”?`)) return
   await api.deleteCard(card.value._id)
-  await navigateTo(`/decks/${deckId}`)
+  await navigateTo(back.value)
 }
 
 async function toggleDifficult() {
@@ -62,7 +67,7 @@ const record = computed(() => {
   <div>
     <section class="hero hero--row">
       <div>
-        <NuxtLink :to="`/decks/${deckId}`" class="muted small">← {{ deckName || 'Deck' }}</NuxtLink>
+        <NuxtLink :to="back" class="muted small">← {{ back.includes('/study') ? 'Back to studying' : deckName || 'Deck' }}</NuxtLink>
         <h1>Edit word</h1>
         <p v-if="card" class="muted small">{{ record }}</p>
       </div>
@@ -89,7 +94,7 @@ const record = computed(() => {
         submit-label="Save"
         :busy="busy"
         @submit="save"
-        @cancel="navigateTo(`/decks/${deckId}`)"
+        @cancel="navigateTo(back)"
       />
     </section>
   </div>

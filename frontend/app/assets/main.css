@@ -245,3 +245,4 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
 .ai-bar select { width: auto; padding: 0.3rem 0.5rem; }
 .field__label-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .ai-btn { padding: 0 0.4rem; font-size: 0.8rem; line-height: 1.6; }
+.last-answered { display: flex; align-items: center; justify-content: center; gap: 0.5rem; margin-top: 0.8rem; }

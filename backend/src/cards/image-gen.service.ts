@@ -1,4 +1,4 @@
-import Anthropic from '@anthropic-ai/sdk';
+import { Anthropic, APIError } from '@anthropic-ai/sdk';
 import {
   BadGatewayException,
   BadRequestException,
@@ -269,12 +269,11 @@ export class ImageGenService {
         throw new BadGatewayException('Claude declined to draw this word. Try again or edit the word.');
       }
       return response.content
-        .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
-        .map((b) => b.text)
+        .flatMap((b) => (b.type === 'text' ? [b.text] : []))
         .join('');
     } catch (e) {
       if (e instanceof BadGatewayException) throw e;
-      if (e instanceof Anthropic.APIError) throw providerError(e.status ?? 0, e.message);
+      if (e instanceof APIError) throw providerError(e.status ?? 0, e.message);
       throw new BadGatewayException('Could not reach Claude. Try again.');
     }
   }

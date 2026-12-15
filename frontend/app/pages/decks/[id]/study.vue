@@ -145,6 +145,13 @@ function shuffle<T>(arr: T[]) {
   return a
 }
 
+/** The card you just answered, so you can jump to its edit page. */
+const lastAnswered = ref<{ id: string; label: string; known: boolean } | null>(null)
+/** Edit page link that comes back to this session afterwards. */
+function editLink(cardId: string) {
+  return { path: `/decks/${id}/cards/${cardId}`, query: { back: route.fullPath } }
+}
+
 async function answer(known: boolean) {
   const card = current.value
   if (!card || !flipped.value) return
@@ -157,6 +164,7 @@ async function answer(known: boolean) {
     queue.value.splice(Math.min(3, queue.value.length), 0, card)
   }
   stats.seen.add(card._id)
+  lastAnswered.value = { id: card._id, label: card.article ? `${card.article} ${card.german}` : card.german, known }
   saveSession()
   const saved = await api.reviewCard(card._id, known)
   syncCard(saved)
@@ -252,6 +260,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <button class="btn btn--primary" @click="load(mode)">Another round</button>
         <NuxtLink to="/" class="btn">Back to decks</NuxtLink>
       </div>
+      <p v-if="lastAnswered" class="last-answered small muted">
+        Last: {{ lastAnswered.label }}
+        <NuxtLink :to="editLink(lastAnswered.id)" class="btn btn--small">✎ Edit</NuxtLink>
+      </p>
     </div>
 
     <template v-else-if="current">
@@ -282,6 +294,9 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         >
           ⚑ {{ current.difficult ? 'Difficult' : 'Mark difficult' }}
         </button>
+        <NuxtLink v-if="flipped" :to="editLink(current._id)" class="btn btn--small" title="Edit this word">
+          ✎ Edit
+        </NuxtLink>
       </div>
 
       <FlipCard
@@ -300,6 +315,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
           ✓ Knew it <kbd>→</kbd>
         </button>
       </div>
+      <p v-if="lastAnswered" class="last-answered small muted">
+        Last: {{ lastAnswered.label }} {{ lastAnswered.known ? '✓' : '✗' }}
+        <NuxtLink :to="editLink(lastAnswered.id)" class="btn btn--small">✎ Edit</NuxtLink>
+      </p>
     </template>
   </div>
 </template>
