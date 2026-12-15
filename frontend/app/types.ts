@@ -17,14 +17,22 @@ export interface Deck {
   description: string
 }
 
+export interface CardExample {
+  /** The German sentence. */
+  text: string
+  translation: string
+}
+
+export const MAX_EXAMPLES = 3
+
 export interface CardInput {
   german: string
   article: Article | null
   plural: string
   wordType: WordType
   meaning: string
-  example: string
-  exampleTranslation: string
+  /** Up to MAX_EXAMPLES sentences, each with its English translation. */
+  examples: CardExample[]
   /** data: URL or http(s) link; empty for none */
   image: string
 }
@@ -66,7 +74,22 @@ export interface CardPage {
 }
 
 export type AiProvider = 'gemini' | 'openai' | 'anthropic'
-export type AiField = 'article' | 'plural' | 'wordType' | 'meaning' | 'example' | 'exampleTranslation'
+/**
+ * `example` writes one new sentence (with `exampleTranslation`), `exampleTranslation`
+ * translates the sentence sent as `example`, `examples` writes a set of three.
+ */
+export type AiField = 'article' | 'plural' | 'wordType' | 'meaning' | 'example' | 'exampleTranslation' | 'examples'
+
+/** What the AI wrote, for the fields that were asked for. */
+export interface GeneratedFields {
+  article?: Article | null
+  plural?: string
+  wordType?: WordType
+  meaning?: string
+  example?: string
+  exampleTranslation?: string
+  examples?: CardExample[]
+}
 
 export interface ProviderInfo {
   label: string

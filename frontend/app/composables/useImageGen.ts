@@ -53,15 +53,18 @@ export function useImageGen() {
     return ids.map((id) => ({ id, label: p.providers[id].label }))
   })
 
+  /** Only what the API reads; the first example is the default context sentence. */
   function wordOf(word: AiWord, provider?: AiProvider): AiWord {
+    const first = word.examples?.find((e) => e.text.trim())
     return {
       german: word.german,
       article: word.article,
       wordType: word.wordType,
       meaning: word.meaning,
-      example: word.example,
+      example: word.example ?? first?.text,
+      exampleTranslation: word.exampleTranslation ?? (word.example === undefined ? first?.translation : undefined),
+      otherExamples: word.otherExamples,
       plural: word.plural,
-      exampleTranslation: word.exampleTranslation,
       provider,
     }
   }

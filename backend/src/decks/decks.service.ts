@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { isValidObjectId, Model, Types } from 'mongoose';
-import { CreateCardDto } from '../cards/card.dto.js';
+import { cardFields, CreateCardDto } from '../cards/card.dto.js';
 import { Card } from '../cards/card.schema.js';
 import { STARTER_CARDS, STARTER_DECK } from '../seed/starter-deck.js';
 import { CreateDeckDto, EXPORT_FORMAT, ImportDeckDto, UpdateDeckDto } from './deck.dto.js';
@@ -26,8 +26,7 @@ const CARD_FIELDS = [
   'plural',
   'wordType',
   'meaning',
-  'example',
-  'exampleTranslation',
+  'examples',
   'image',
 ] as const;
 
@@ -128,7 +127,7 @@ export class DecksService {
   private insertCards(deck: Types.ObjectId, owner: string, cards: CreateCardDto[]) {
     return this.cards.insertMany(
       cards.map((c) => ({
-        ...c,
+        ...cardFields(c),
         article: (c.wordType ?? 'noun') === 'noun' ? (c.article ?? null) : null,
         deck,
         owner,

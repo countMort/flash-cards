@@ -49,6 +49,12 @@ describe('field generation helpers', () => {
     expect(p).toContain('Der Hund bellt.');
   });
 
+  it('asks for a new example that differs from the others', () => {
+    const p = fieldsPrompt({ german: 'Hund', otherExamples: ['Der Hund bellt.'] }, ['example', 'exampleTranslation']);
+    expect(p).toContain('different from the sentences in otherExamples');
+    expect(p).toContain('Der Hund bellt.');
+  });
+
   it('reads JSON from a fenced reply and drops invalid values', () => {
     const raw = jsonFromText('Sure!\n```json\n{"article":"DER","wordType":"thing","plural":"die Hunde","extra":1}\n```');
     expect(cleanFields(raw!, ['article', 'wordType', 'plural'])).toEqual({ article: 'der', plural: 'die Hunde' });

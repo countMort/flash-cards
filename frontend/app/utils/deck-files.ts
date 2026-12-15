@@ -1,5 +1,15 @@
-import type { Card, CardInput, DeckExport, WordType } from '~/types'
-import { ARTICLES, WORD_TYPES } from '~/types'
+import type { CardExample, CardInput, DeckExport, WordType } from '~/types'
+import { ARTICLES, MAX_EXAMPLES, WORD_TYPES } from '~/types'
+
+/** One sentence column and one translation column per example. */
+const EXAMPLE_COLUMNS = [
+  'example1',
+  'example1Translation',
+  'example2',
+  'example2Translation',
+  'example3',
+  'example3Translation',
+] as const
 
 export const CSV_COLUMNS = [
   'german',
@@ -7,10 +17,10 @@ export const CSV_COLUMNS = [
   'plural',
   'wordType',
   'meaning',
-  'example',
-  'exampleTranslation',
+  ...EXAMPLE_COLUMNS,
   'image',
 ] as const
+type CsvColumn = (typeof CSV_COLUMNS)[number]
 
 export function downloadFile(filename: string, content: string, type: string) {
   const url = URL.createObjectURL(new Blob([content], { type }))
@@ -31,10 +41,28 @@ function csvCell(v: string) {
   return /[",;\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v
 }
 
+/** A card as one flat CSV row. */
+function csvRow(c: Partial<CardInput>): Record<CsvColumn, string> {
+  const row = {} as Record<CsvColumn, string>
+  for (const col of CSV_COLUMNS) {
+    const m = /^example(\d)(Translation)?$/.exec(col)
+    if (m) {
+      const ex = c.examples?.[Number(m[1]) - 1]
+      row[col] = (m[2] ? ex?.translation : ex?.text) ?? ''
+    } else {
+      row[col] = String((c as Record<string, unknown>)[col] ?? '')
+    }
+  }
+  return row
+}
+
 /** CSV with a header row. Images are left out to keep it spreadsheet-friendly. */
-export function cardsToCsv(cards: Pick<Card, (typeof CSV_COLUMNS)[number]>[]) {
+export function cardsToCsv(cards: Partial<CardInput>[]) {
   const cols = CSV_COLUMNS.filter((c) => c !== 'image')
-  const rows = cards.map((c) => cols.map((col) => csvCell(String(c[col] ?? ''))).join(','))
+  const rows = cards.map((c) => {
+    const row = csvRow(c)
+    return cols.map((col) => csvCell(row[col])).join(',')
+  })
   // BOM so Excel opens umlauts correctly
   return '﻿' + [cols.join(','), ...rows].join('\r\n')
 }
@@ -75,14 +103,17 @@ export function parseCsv(text: string): string[][] {
   return rows.filter((r) => r.some((c) => c.trim()))
 }
 
-const HEADER_ALIASES: Record<string, (typeof CSV_COLUMNS)[number]> = {
+const HEADER_ALIASES: Record<string, CsvColumn> = {
   german: 'german', deutsch: 'german', word: 'german', wort: 'german',
   article: 'article', artikel: 'article', gender: 'article',
   plural: 'plural',
   wordtype: 'wordType', type: 'wordType',
   meaning: 'meaning', english: 'meaning', translation: 'meaning', bedeutung: 'meaning',
-  example: 'example', beispiel: 'example',
-  exampletranslation: 'exampleTranslation',
+  // The old single-example columns count as the first example.
+  example: 'example1', beispiel: 'example1', example1: 'example1',
+  exampletranslation: 'example1Translation', example1translation: 'example1Translation',
+  example2: 'example2', example2translation: 'example2Translation',
+  example3: 'example3', example3translation: 'example3Translation',
   image: 'image', bild: 'image',
 }
 
@@ -95,7 +126,7 @@ export function csvToDeck(text: string, deckName: string): DeckExport {
   if (!rows.length) throw new Error('The CSV file is empty')
   const header = rows[0]!.map((h) => HEADER_ALIASES[h.trim().toLowerCase().replace(/[\s_-]/g, '')])
   const hasHeader = header.includes('german')
-  const columns = hasHeader ? header : (['german', 'article', 'meaning', 'example'] as const)
+  const columns = hasHeader ? header : (['german', 'article', 'meaning', 'example1'] as const)
   const body = hasHeader ? rows.slice(1) : rows
 
   const cards = body.map((r, i) => {
@@ -126,9 +157,15 @@ function normalizeCard(c: Record<string, string>): Partial<CardInput> {
     article: ARTICLES.includes(article as never) ? (article as CardInput['article']) : null,
     wordType: WORD_TYPES.includes(wordType) ? wordType : article ? 'noun' : 'other',
   }
-  for (const k of ['plural', 'example', 'exampleTranslation', 'image'] as const) {
+  for (const k of ['plural', 'image'] as const) {
     if (c[k]) out[k] = c[k]
   }
+  const examples: CardExample[] = []
+  for (let n = 1; n <= MAX_EXAMPLES; n++) {
+    const text = c[`example${n}`]
+    if (text) examples.push({ text, translation: c[`example${n}Translation`] ?? '' })
+  }
+  if (examples.length) out.examples = examples
   return out
 }
 

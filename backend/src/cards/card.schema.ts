@@ -14,6 +14,15 @@ export const WORD_TYPES = [
 ] as const;
 export type WordType = (typeof WORD_TYPES)[number];
 
+export interface CardExample {
+  /** The German sentence. */
+  text: string;
+  /** Its English translation. */
+  translation: string;
+}
+
+export const MAX_EXAMPLES = 3;
+
 @Schema({ timestamps: true })
 export class Card {
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'Deck', required: true, index: true })
@@ -40,11 +49,22 @@ export class Card {
   @Prop({ required: true, trim: true })
   meaning: string;
 
-  @Prop({ default: '', trim: true })
-  example: string;
-
-  @Prop({ default: '', trim: true })
-  exampleTranslation: string;
+  /** Up to MAX_EXAMPLES example sentences, each with its translation. */
+  @Prop({
+    type: [
+      {
+        _id: false,
+        text: { type: String, required: true, trim: true },
+        translation: { type: String, default: '', trim: true },
+      },
+    ],
+    default: [],
+    validate: {
+      validator: (v: CardExample[]) => v.length <= MAX_EXAMPLES,
+      message: `A word can have at most ${MAX_EXAMPLES} examples`,
+    },
+  })
+  examples: CardExample[];
 
   /** A data: URL (SVG, PNG, JPEG, WebP or GIF) or an http(s) image URL. */
   @Prop({ default: '' })

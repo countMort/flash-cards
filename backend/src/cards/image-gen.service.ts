@@ -12,7 +12,8 @@ import type { AiProvider } from '../ai/providers.js';
 import { open } from '../users/secret-box.js';
 import { User } from '../users/user.schema.js';
 import type { AiChoiceDto, AiField, GenerateImageDto } from './card.dto.js';
-import { ARTICLES, WORD_TYPES } from './card.schema.js';
+import { ARTICLES, MAX_EXAMPLES, WORD_TYPES } from './card.schema.js';
+import type { CardExample } from './card.schema.js';
 
 /** Anything bigger than this is not a simple flash card picture. */
 const MAX_SVG_CHARS = 150_000;
@@ -78,6 +79,9 @@ const FIELD_RULES: Record<AiField, string> = {
   meaning: '"meaning": the English meaning, short (a few words)',
   example: '"example": a natural, simple German sentence (A2-B1) that uses the word; a different one from any given',
   exampleTranslation: '"exampleTranslation": the English translation of the example sentence',
+  examples:
+    '"examples": an array of 3 objects {"text": a natural, simple German sentence (A2-B1) that uses the word, ' +
+    '"translation": its English translation}; the three sentences should show different uses of the word',
 };
 
 /** Builds the prompt that asks for some fields of a word as JSON. */
@@ -90,6 +94,7 @@ export function fieldsPrompt(word: AiChoiceDto, fields: AiField[]): string {
     plural: word.plural || undefined,
     example: fields.includes('example') ? undefined : word.example || undefined,
     exampleTranslation: undefined as string | undefined,
+    otherExamples: word.otherExamples?.length ? word.otherExamples : undefined,
   };
   if (fields.includes('exampleTranslation') && !fields.includes('example') && word.example) {
     known.example = word.example;
@@ -101,6 +106,9 @@ export function fieldsPrompt(word: AiChoiceDto, fields: AiField[]): string {
     fields.map((f) => `- ${FIELD_RULES[f]}`).join('\n') +
     (fields.includes('exampleTranslation') && fields.includes('example')
       ? '\nThe translation must match the example sentence you write.'
+      : '') +
+    (fields.includes('example') && known.otherExamples
+      ? '\nThe new example must be different from the sentences in otherExamples.'
       : '')
   );
 }
@@ -124,14 +132,43 @@ const FIELD_MAX: Record<AiField, number> = {
   meaning: 200,
   example: 300,
   exampleTranslation: 300,
+  examples: 300,
 };
 
+export interface GeneratedFields {
+  article?: string | null;
+  plural?: string;
+  wordType?: string;
+  meaning?: string;
+  example?: string;
+  exampleTranslation?: string;
+  examples?: CardExample[];
+}
+
+/** Reads the "examples" array the AI wrote: at most three non-empty sentences. */
+function cleanExamples(v: unknown): CardExample[] {
+  if (!Array.isArray(v)) return [];
+  return v
+    .map((e) =>
+      typeof e === 'string'
+        ? { text: e, translation: '' }
+        : e && typeof e === 'object'
+          ? { text: String((e as Record<string, unknown>).text ?? ''), translation: String((e as Record<string, unknown>).translation ?? '') }
+          : { text: '', translation: '' },
+    )
+    .map((e) => ({ text: e.text.trim().slice(0, 300), translation: e.translation.trim().slice(0, 300) }))
+    .filter((e) => e.text)
+    .slice(0, MAX_EXAMPLES);
+}
+
 /** Keeps only the asked-for fields, with valid values. */
-export function cleanFields(raw: Record<string, unknown>, fields: AiField[]) {
-  const out: Partial<Record<AiField, string | null>> = {};
+export function cleanFields(raw: Record<string, unknown>, fields: AiField[]): GeneratedFields {
+  const out: GeneratedFields = {};
   for (const f of fields) {
     const v = raw[f];
-    if (f === 'article') {
+    if (f === 'examples') {
+      out.examples = cleanExamples(v);
+    } else if (f === 'article') {
       const a = typeof v === 'string' ? v.trim().toLowerCase() : null;
       out.article = a && (ARTICLES as readonly string[]).includes(a) ? a : null;
     } else if (f === 'wordType') {
@@ -166,7 +203,7 @@ export class ImageGenService {
     word: AiChoiceDto,
     fields: AiField[],
     userId: string,
-  ): Promise<Partial<Record<AiField, string | null>>> {
+  ): Promise<GeneratedFields> {
     const text = await this.complete(userId, fieldsPrompt(word, fields), word);
     const parsed = jsonFromText(text);
     if (!parsed) throw new BadGatewayException('The AI did not return usable text. Try again.');

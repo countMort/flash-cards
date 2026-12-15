@@ -75,7 +75,7 @@ async function test() {
   testImage.value = ''
   error.value = ''
   try {
-    testImage.value = await ai.generate({ german: 'Hund', article: 'der', wordType: 'noun', meaning: 'dog', example: '' })
+    testImage.value = await ai.generate({ german: 'Hund', article: 'der', wordType: 'noun', meaning: 'dog' })
   } catch (e) {
     error.value = apiError(e)
   } finally {

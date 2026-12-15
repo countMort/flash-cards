@@ -149,7 +149,8 @@ const totals = computed(() => ({
         </p>
         <p class="small muted">
           A <b>.json</b> file exported from here, or a <b>.csv</b> with columns
-          german, article, meaning, example (a header row is optional).
+          german, article, meaning, example1 (a header row is optional). With a header you can also
+          add plural, wordType and up to three examples: example1, example1Translation, example2…
         </p>
         <label v-if="imageGen.enabled.value" class="toggle small">
           <input v-model="drawMissing" type="checkbox" />

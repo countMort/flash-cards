@@ -28,7 +28,8 @@ const fakeAi = nodeHttp.createServer((req, res) => {
     seen.push({ path: req.url ?? '', key, model: json.model });
     const prompt = JSON.stringify(json);
     const answer = prompt.includes('Reply with one JSON object')
-      ? '```json\n{"example": "Der Hund schläft.", "exampleTranslation": "The dog is sleeping.", "article": "das", "wordType": "verbish"}\n```'
+      ? '```json\n{"example": "Der Hund schläft.", "exampleTranslation": "The dog is sleeping.", "article": "das", "wordType": "verbish", ' +
+        '"examples": [{"text": "Der Hund bellt.", "translation": "The dog barks."}, "Ich habe einen Hund.", {"text": ""}, {"text": "A"}, {"text": "B"}]}\n```'
       : SVG;
     res.setHeader('content-type', 'application/json');
     if (req.url?.startsWith('/v1beta/')) {
@@ -186,6 +187,65 @@ describe('Flash card API (e2e)', () => {
       image: PNG,
       box: 0,
     });
+  });
+
+  it('keeps up to three examples per word and reads the old single-example format', async () => {
+    const auth = await signUp('wilma');
+    const deck = await http().post('/decks').set('Authorization', auth).send({ name: 'Examples' }).expect(201);
+    const url = `/decks/${deck.body._id}/cards`;
+    const ex = (n: number) => ({ text: `Satz ${n}.`, translation: `Sentence ${n}.` });
+    const card = await http()
+      .post(url)
+      .set('Authorization', auth)
+      .send({ german: 'Satz', meaning: 'sentence', examples: [ex(1), { text: '  ' }, ex(2)] })
+      .expect(201);
+    expect(card.body.examples).toEqual([ex(1), ex(2)]);
+    await http()
+      .post(url)
+      .set('Authorization', auth)
+      .send({ german: 'zu viel', meaning: 'too much', examples: [ex(1), ex(2), ex(3), ex(4)] })
+      .expect(400);
+
+    // Editing other fields keeps the examples; sending a list replaces them.
+    const renamed = await http()
+      .patch(`/cards/${card.body._id}`)
+      .set('Authorization', auth)
+      .send({ meaning: 'sentence, clause' })
+      .expect(200);
+    expect(renamed.body.examples).toEqual([ex(1), ex(2)]);
+    const edited = await http()
+      .patch(`/cards/${card.body._id}`)
+      .set('Authorization', auth)
+      .send({ examples: [ex(3), ex(2), ex(1)] })
+      .expect(200);
+    expect(edited.body.examples).toEqual([ex(3), ex(2), ex(1)]);
+    expect(edited.body).not.toHaveProperty('example');
+
+    // Old export files with example / exampleTranslation still import.
+    const imported = await http()
+      .post('/decks/import')
+      .set('Authorization', auth)
+      .send({
+        format: 'deutsch-karten-deck',
+        deck: { name: 'Old file' },
+        cards: [
+          { german: 'Hund', meaning: 'dog', example: 'Der Hund bellt.', exampleTranslation: 'The dog barks.' },
+          { german: 'Katze', meaning: 'cat', examples: [ex(1)] },
+          { german: 'Maus', meaning: 'mouse' },
+        ],
+      })
+      .expect(201);
+    const cards = await http().get(`/decks/${imported.body._id}/cards`).set('Authorization', auth).expect(200);
+    expect(cards.body.map((c: { examples: unknown }) => c.examples)).toEqual([
+      [{ text: 'Der Hund bellt.', translation: 'The dog barks.' }],
+      [ex(1)],
+      [],
+    ]);
+    const exported = await http().get(`/decks/${imported.body._id}/export`).set('Authorization', auth).expect(200);
+    expect(exported.body.cards[0]).toEqual(
+      expect.objectContaining({ german: 'Hund', examples: [{ text: 'Der Hund bellt.', translation: 'The dog barks.' }] }),
+    );
+    expect(exported.body.cards[0]).not.toHaveProperty('example');
   });
 
   it('pages, searches and fetches cards by id', async () => {
@@ -381,6 +441,18 @@ describe('Flash card API (e2e)', () => {
       .expect(200);
     expect(fields.body).toEqual({ example: 'Der Hund schläft.', exampleTranslation: 'The dog is sleeping.', article: 'das' });
     expect(seen.at(-1)).toMatchObject({ path: '/v1/responses', model: 'gpt-6-luna' });
+    const three = await http()
+      .post('/cards/generate-fields')
+      .set('Authorization', auth)
+      .send({ ...word, provider: 'openai', otherExamples: ['Der Hund ist alt.'], fields: ['examples'] })
+      .expect(200);
+    expect(three.body).toEqual({
+      examples: [
+        { text: 'Der Hund bellt.', translation: 'The dog barks.' },
+        { text: 'Ich habe einen Hund.', translation: '' },
+        { text: 'A', translation: '' },
+      ],
+    });
     await http()
       .post('/cards/generate-fields')
       .set('Authorization', auth)

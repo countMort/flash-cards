@@ -7,14 +7,22 @@ import type {
   Deck,
   DeckExport,
   DeckSummary,
+  GeneratedFields,
   Profile,
   ProfileUpdate,
   StudyMode,
 } from '~/types'
 
 /** The word an AI request is about, plus an optional one-off AI choice. */
-export type AiWord = Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning' | 'example'> &
-  Partial<Pick<CardInput, 'plural' | 'exampleTranslation'>> & { provider?: AiProvider }
+export type AiWord = Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning'> &
+  Partial<Pick<CardInput, 'plural' | 'examples'>> & {
+    /** The sentence to translate, or the one to use as context (default: the first example). */
+    example?: string
+    exampleTranslation?: string
+    /** Sentences a new example must differ from. */
+    otherExamples?: string[]
+    provider?: AiProvider
+  }
 
 interface Session {
   token: string
@@ -88,7 +96,7 @@ export function useApi() {
     generateImage: (word: AiWord, signal?: AbortSignal) =>
       api<{ image: string }>('/cards/generate-image', { method: 'POST', body: word, signal }),
     generateFields: (word: AiWord, fields: AiField[]) =>
-      api<Partial<Record<AiField, string | null>>>('/cards/generate-fields', {
+      api<GeneratedFields>('/cards/generate-fields', {
         method: 'POST',
         body: { ...word, fields },
       }),

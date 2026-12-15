@@ -4,7 +4,7 @@ import { isValidObjectId, Model, Types } from 'mongoose';
 import type { QueryFilter } from 'mongoose';
 import { DecksService } from '../decks/decks.service.js';
 import { review } from '../srs/leitner.js';
-import { CreateCardDto, UpdateCardDto } from './card.dto.js';
+import { cardFields, CreateCardDto, UpdateCardDto } from './card.dto.js';
 import { Card, RESULT_HISTORY } from './card.schema.js';
 
 export interface ListOptions {
@@ -124,7 +124,7 @@ export class CardsService implements OnModuleInit {
 
   async create(deckId: string, dto: CreateCardDto, owner: string) {
     await this.decks.findOne(deckId, owner);
-    return this.cards.create({ ...dto, article: normalizeArticle(dto), deck: deckId, owner });
+    return this.cards.create({ ...cardFields(dto), article: normalizeArticle(dto), deck: deckId, owner });
   }
 
   async findOne(id: string, owner: string) {
@@ -135,7 +135,7 @@ export class CardsService implements OnModuleInit {
 
   async update(id: string, dto: UpdateCardDto, owner: string) {
     const card = await this.findOne(id, owner);
-    card.set(dto);
+    card.set(cardFields(dto));
     card.article = normalizeArticle({ wordType: card.wordType, article: card.article });
     return card.save();
   }

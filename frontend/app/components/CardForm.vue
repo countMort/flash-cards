@@ -1,5 +1,13 @@
 <script setup lang="ts">
-import { ARTICLES, WORD_TYPES, type AiField, type AiProvider, type CardInput } from '~/types'
+import {
+  ARTICLES,
+  MAX_EXAMPLES,
+  WORD_TYPES,
+  type AiField,
+  type AiProvider,
+  type CardExample,
+  type CardInput,
+} from '~/types'
 
 const props = defineProps<{ initial?: Partial<CardInput>; submitLabel?: string; busy?: boolean }>()
 const emit = defineEmits<{ submit: [CardInput]; cancel: [] }>()
@@ -10,16 +18,21 @@ const blank = (): CardInput => ({
   plural: '',
   wordType: 'noun',
   meaning: '',
-  example: '',
-  exampleTranslation: '',
+  examples: [emptyExample()],
   image: '',
 })
+
+function emptyExample(): CardExample {
+  return { text: '', translation: '' }
+}
 
 function pick(src: Partial<CardInput> = {}): CardInput {
   const b = blank()
   for (const k of Object.keys(b) as (keyof CardInput)[]) {
     if (src[k] !== undefined) (b as unknown as Record<string, unknown>)[k] = src[k]
   }
+  b.examples = (src.examples ?? []).map((e) => ({ text: e.text, translation: e.translation ?? '' }))
+  if (!b.examples.length) b.examples.push(emptyExample())
   return b
 }
 
@@ -89,30 +102,77 @@ async function generateImage() {
   }
 }
 
-async function generate(fields: AiField[], label: string) {
-  if (needWord() || !fields.length) return
+/** Runs one AI request with a spinner on `label`; false if it failed. */
+async function withAi(label: string, run: () => Promise<void>) {
+  if (needWord()) return false
   aiError.value = ''
   working.value = label
   try {
-    const out = await ai.generateFields(form, fields, aiProvider.value || undefined)
-    for (const f of fields) {
-      const v = out[f]
-      if (v === undefined) continue
-      if (f === 'article') form.article = (v as CardInput['article']) ?? null
-      else if (f === 'wordType') form.wordType = v as CardInput['wordType']
-      else (form as unknown as Record<string, string>)[f] = v ?? ''
-    }
+    await run()
+    return true
   } catch (err) {
     aiError.value = apiError(err)
+    return false
   } finally {
     working.value = null
   }
 }
 
-/** A new example always comes with its own translation. */
-function regenerate(field: AiField) {
-  const fields: AiField[] = field === 'example' ? ['example', 'exampleTranslation'] : [field]
-  return generate(fields, field)
+/** Writes word fields; `examples` replaces the example list with three new ones. */
+function generate(fields: AiField[], label: string) {
+  if (!fields.length) return Promise.resolve(true)
+  return withAi(label, async () => {
+    const out = await ai.generateFields(form, fields, aiProvider.value || undefined)
+    if (out.article !== undefined) form.article = out.article ?? null
+    if (out.wordType) form.wordType = out.wordType
+    if (out.plural !== undefined) form.plural = out.plural
+    if (out.meaning !== undefined) form.meaning = out.meaning
+    if (out.examples?.length) form.examples = out.examples
+  })
+}
+
+function regenerate(field: 'plural' | 'meaning') {
+  return generate([field], field)
+}
+
+const otherTexts = (i: number) =>
+  form.examples.filter((e, j) => j !== i && e.text.trim()).map((e) => e.text.trim())
+
+/** Writes a new sentence (and its translation) into example row i. */
+function newExample(i: number) {
+  return withAi(`ex-new-${i}`, async () => {
+    const out = await ai.generateFields(
+      { ...form, otherExamples: otherTexts(i) },
+      ['example', 'exampleTranslation'],
+      aiProvider.value || undefined,
+    )
+    if (out.example) form.examples[i] = { text: out.example, translation: out.exampleTranslation ?? '' }
+  })
+}
+
+/** Translates the sentence in example row i. */
+function translateExample(i: number) {
+  const text = form.examples[i]?.text.trim()
+  if (!text) return Promise.resolve(true)
+  return withAi(`ex-tr-${i}`, async () => {
+    const out = await ai.generateFields(
+      { ...form, example: text },
+      ['exampleTranslation'],
+      aiProvider.value || undefined,
+    )
+    if (out.exampleTranslation !== undefined && form.examples[i]) {
+      form.examples[i].translation = out.exampleTranslation
+    }
+  })
+}
+
+function addExample() {
+  if (form.examples.length < MAX_EXAMPLES) form.examples.push(emptyExample())
+}
+
+function removeExample(i: number) {
+  form.examples.splice(i, 1)
+  if (!form.examples.length) form.examples.push(emptyExample())
 }
 
 /** Fills every empty field (and the picture, if missing) in one go. */
@@ -121,10 +181,13 @@ async function fillEmpty() {
   if (!form.meaning.trim()) fields.push('meaning')
   if (isNoun.value && !form.article) fields.push('article')
   if (isNoun.value && !form.plural.trim()) fields.push('plural')
-  if (!form.example.trim()) fields.push('example', 'exampleTranslation')
-  else if (!form.exampleTranslation.trim()) fields.push('exampleTranslation')
-  if (fields.length) await generate(fields, 'fill')
-  if (!form.image && !aiError.value) await generateImage()
+  if (!form.examples.some((e) => e.text.trim())) fields.push('examples')
+  if (!(await generate(fields, 'fill'))) return
+  for (let i = 0; i < form.examples.length; i++) {
+    const e = form.examples[i]!
+    if (e.text.trim() && !e.translation.trim() && !(await translateExample(i))) return
+  }
+  if (!form.image) await generateImage()
 }
 
 function askImageUrl() {
@@ -135,7 +198,10 @@ function askImageUrl() {
 }
 
 function submit() {
-  emit('submit', { ...form, article: isNoun.value ? form.article : null })
+  const examples = form.examples
+    .map((e) => ({ text: e.text.trim(), translation: e.translation.trim() }))
+    .filter((e) => e.text)
+  emit('submit', { ...form, examples, article: isNoun.value ? form.article : null })
   if (!props.initial) Object.assign(form, blank(), { wordType: form.wordType })
 }
 </script>
@@ -200,32 +266,59 @@ function submit() {
       </span>
       <input v-model="form.meaning" required placeholder="e.g. dog" />
     </label>
-    <label class="field">
-      <span class="field__label-row">
-        Example sentence
-        <AiFieldButton
+    <div class="field">
+      <span>Examples <span class="muted small">(up to {{ MAX_EXAMPLES }}, shown on the answer side)</span></span>
+      <div v-for="(ex, i) in form.examples" :key="i" class="example-row">
+        <span class="example-row__num">{{ i + 1 }}</span>
+        <div class="example-row__inputs">
+          <div class="example-row__line">
+            <input v-model="ex.text" lang="de" :placeholder="i ? 'Another German sentence' : 'e.g. Der Hund bellt laut.'" />
+            <AiFieldButton
+              v-if="ai.providers.value.length"
+              :busy="working === `ex-new-${i}`"
+              :disabled="!!working"
+              title="Write a new example and its translation"
+              @click="newExample(i)"
+            />
+          </div>
+          <div class="example-row__line">
+            <input v-model="ex.translation" :placeholder="i ? 'Its translation' : 'e.g. The dog barks loudly.'" />
+            <AiFieldButton
+              v-if="ai.providers.value.length"
+              :busy="working === `ex-tr-${i}`"
+              :disabled="!!working || !ex.text.trim()"
+              title="Translate this sentence"
+              @click="translateExample(i)"
+            />
+          </div>
+        </div>
+        <button
+          v-if="form.examples.length > 1 || ex.text || ex.translation"
+          type="button"
+          class="btn btn--small example-row__remove"
+          title="Remove this example"
+          @click="removeExample(i)"
+        >
+          ✕
+        </button>
+      </div>
+      <div class="example-actions">
+        <button v-if="form.examples.length < MAX_EXAMPLES" type="button" class="btn btn--small" @click="addExample">
+          + Add example
+        </button>
+        <button
           v-if="ai.providers.value.length"
-          :busy="working === 'example'"
+          type="button"
+          class="btn btn--small"
           :disabled="!!working"
-          title="Write a new example and its translation"
-          @click="regenerate('example')"
-        />
-      </span>
-      <input v-model="form.example" placeholder="e.g. Der Hund bellt laut." />
-    </label>
-    <label class="field">
-      <span class="field__label-row">
-        Example translation
-        <AiFieldButton
-          v-if="ai.providers.value.length"
-          :busy="working === 'exampleTranslation'"
-          :disabled="!!working || !form.example.trim()"
-          title="Translate the example sentence"
-          @click="regenerate('exampleTranslation')"
-        />
-      </span>
-      <input v-model="form.exampleTranslation" placeholder="e.g. The dog barks loudly." />
-    </label>
+          title="Replace all examples with three new ones"
+          @click="generate(['examples'], 'examples')"
+        >
+          <span v-if="working === 'examples'" class="spinner" aria-hidden="true" />
+          ✨ Write {{ MAX_EXAMPLES }} examples
+        </button>
+      </div>
+    </div>
     <div class="field">
       <span>Picture</span>
       <div class="image-picker">

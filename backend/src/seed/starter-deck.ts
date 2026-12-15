@@ -18,8 +18,7 @@ const noun = (
   german,
   plural,
   meaning,
-  example,
-  exampleTranslation,
+  examples: [{ text: example, translation: exampleTranslation }],
 });
 
 const word = (
@@ -28,7 +27,12 @@ const word = (
   meaning: string,
   example: string,
   exampleTranslation: string,
-): CreateCardDto => ({ wordType, german, meaning, example, exampleTranslation });
+): CreateCardDto => ({
+  wordType,
+  german,
+  meaning,
+  examples: [{ text: example, translation: exampleTranslation }],
+});
 
 /** A small SVG picture made from an emoji, stored as a data URL. */
 function emojiImage(emoji: string) {

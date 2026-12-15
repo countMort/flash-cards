@@ -5,6 +5,10 @@ const props = defineProps<{ card: Card; flipped: boolean; reverse?: boolean }>()
 defineEmits<{ flip: [] }>()
 const { supported, speak } = useSpeech()
 
+/** Old cards (before the migration) may have no list yet. */
+const examples = computed(() => (props.card.examples ?? []).filter((e) => e.text))
+const firstExample = computed(() => examples.value[0])
+
 const fullGerman = computed(() =>
   props.card.article ? `${props.card.article} ${props.card.german}` : props.card.german,
 )
@@ -19,7 +23,7 @@ const fullGerman = computed(() =>
         <template v-if="!reverse">
           <p class="flip__word" :class="wordSizeClass(card.german)">{{ card.german }}</p>
           <p v-if="card.wordType === 'noun'" class="flip__hint">der, die or das?</p>
-          <p v-if="card.example" class="flip__front-example" lang="de">{{ card.example }}</p>
+          <p v-if="firstExample" class="flip__front-example" lang="de">{{ firstExample.text }}</p>
         </template>
         <template v-else>
           <!-- No picture here: AI pictures can show the German word itself. -->
@@ -27,8 +31,8 @@ const fullGerman = computed(() =>
             {{ card.meaning }}
           </p>
           <p class="flip__hint">In German?</p>
-          <p v-if="card.exampleTranslation" class="flip__front-example">
-            {{ card.exampleTranslation }}
+          <p v-if="firstExample?.translation" class="flip__front-example">
+            {{ firstExample.translation }}
           </p>
         </template>
         <p class="flip__tap">Click or press Space to flip</p>
@@ -50,10 +54,12 @@ const fullGerman = computed(() =>
         </p>
         <p v-if="card.plural" class="flip__plural">Plural: {{ card.plural }}</p>
         <p class="flip__meaning">{{ card.meaning }}</p>
-        <div v-if="card.example" class="flip__example">
-          <p lang="de">{{ card.example }}</p>
-          <p v-if="card.exampleTranslation" class="muted">{{ card.exampleTranslation }}</p>
-        </div>
+        <ul v-if="examples.length" class="flip__examples">
+          <li v-for="(ex, i) in examples" :key="i">
+            <p lang="de">{{ ex.text }}</p>
+            <p v-if="ex.translation" class="muted">{{ ex.translation }}</p>
+          </li>
+        </ul>
       </div>
     </div>
   </div>
