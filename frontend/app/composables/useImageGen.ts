@@ -1,6 +1,5 @@
-import type { Card, CardInput } from '~/types'
-
-type Word = Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning' | 'example'>
+import type { AiField, AiProvider, Card, Profile } from '~/types'
+import type { AiWord } from './useApi'
 
 interface BatchJob {
   deckId: string
@@ -13,37 +12,69 @@ interface BatchJob {
 }
 
 // Lives outside components so a batch keeps going while you move between pages.
-const enabled = ref<boolean | null>(null)
+const profile = ref<Profile | null>(null)
+let profileFor: string | undefined
+let loading: Promise<Profile | null> | null = null
 const job = ref<BatchJob | null>(null)
 let abort: AbortController | null = null
 
-/** AI pictures for cards (Gemini, via the API). */
+/** AI help for cards (pictures and text), with each user's own AI and key. */
 export function useImageGen() {
   const api = useApi()
+  const { user } = useAuth()
 
-  async function checkEnabled() {
-    if (enabled.value === null) {
-      enabled.value = await api
-        .features()
-        .then((f) => f.imageGeneration)
-        .catch(() => false)
+  /** Loads the profile once per signed-in user. */
+  async function checkEnabled(force = false) {
+    if (profileFor !== user.value?.username) {
+      profile.value = null
+      loading = null
     }
-    return enabled.value
+    if (profile.value && !force) return profile.value.imageGeneration
+    profileFor = user.value?.username
+    loading ??= api.profile().catch(() => null)
+    const p = await loading
+    loading = null
+    if (profileFor === user.value?.username) profile.value = p
+    return !!p?.imageGeneration
   }
 
-  /** Makes one picture and shrinks it for storage. */
-  async function generate(word: Word, signal?: AbortSignal) {
-    const { image } = await api.generateImage(
-      {
-        german: word.german,
-        article: word.article,
-        wordType: word.wordType,
-        meaning: word.meaning,
-        example: word.example,
-      },
-      signal,
-    )
+  function setProfile(p: Profile) {
+    profile.value = p
+    profileFor = user.value?.username
+  }
+
+  const enabled = computed(() => !!profile.value?.imageGeneration)
+  /** The AIs this user has a key for, the profile's choice first. */
+  const providers = computed<{ id: AiProvider; label: string }[]>(() => {
+    const p = profile.value
+    if (!p) return []
+    const ids = (Object.keys(p.providers) as AiProvider[]).filter((id) => p.aiKeys[id])
+    ids.sort((a, b) => (a === p.aiProvider ? -1 : b === p.aiProvider ? 1 : 0))
+    return ids.map((id) => ({ id, label: p.providers[id].label }))
+  })
+
+  function wordOf(word: AiWord, provider?: AiProvider): AiWord {
+    return {
+      german: word.german,
+      article: word.article,
+      wordType: word.wordType,
+      meaning: word.meaning,
+      example: word.example,
+      plural: word.plural,
+      exampleTranslation: word.exampleTranslation,
+      provider,
+    }
+  }
+
+  /** Makes one picture. AI pictures are SVG; others are shrunk for storage. */
+  async function generate(word: AiWord, signal?: AbortSignal, provider?: AiProvider) {
+    const { image } = await api.generateImage(wordOf(word, provider), signal)
     return shrinkDataUrl(image)
+  }
+
+  /** Writes text fields (example, translation, plural…) for a word. */
+  function generateFields(word: AiWord, fields: AiField[], provider?: AiProvider) {
+    return api.generateFields(wordOf(word, provider), fields)
   }
 
   /**
@@ -88,5 +119,5 @@ export function useImageGen() {
     if (job.value) job.value.running = false
   }
 
-  return { enabled, job, checkEnabled, generate, fillMissing, stop }
+  return { profile, enabled, providers, job, checkEnabled, setProfile, generate, generateFields, fillMissing, stop }
 }

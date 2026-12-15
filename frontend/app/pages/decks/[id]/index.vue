@@ -90,7 +90,6 @@ onBeforeUnmount(() => {
 
 const busy = ref(false)
 const message = ref('')
-const editing = ref<string | null>(null)
 
 async function add(input: CardInput) {
   busy.value = true
@@ -108,10 +107,6 @@ async function add(input: CardInput) {
   }
 }
 
-async function save(card: Card, input: CardInput) {
-  replaceCard(await api.updateCard(card._id, input))
-  editing.value = null
-}
 
 function replaceCard(updated: Card) {
   const i = cards.value.findIndex((c) => c._id === updated._id)
@@ -138,7 +133,7 @@ async function generateMissing() {
   }
   const ok = confirm(
     `Draw AI pictures for ${missing} card${missing === 1 ? '' : 's'} without one? ` +
-      'Each picture counts against your Gemini quota. You can stop at any time.',
+      'Each picture uses your own AI key and quota (see your profile). You can stop at any time.',
   )
   if (ok) imageGen.fillMissing(id, deck.value?.name ?? 'deck', replaceCard)
 }
@@ -237,14 +232,7 @@ function dueLabel(c: Card) {
         </div>
         <ul class="card-list">
           <li v-for="c in cards" :key="c._id">
-            <CardForm
-              v-if="editing === c._id"
-              :initial="c"
-              submit-label="Save"
-              @submit="(input) => save(c, input)"
-              @cancel="editing = null"
-            />
-            <div v-else class="card-row">
+            <div class="card-row">
               <div class="card-row__word">
                 <img v-if="c.image" :src="c.image" alt="" class="thumb" />
                 <div>
@@ -269,7 +257,7 @@ function dueLabel(c: Card) {
                 >
                   ⚑
                 </button>
-                <button class="btn btn--small" @click="editing = c._id">Edit</button>
+                <NuxtLink class="btn btn--small" :to="`/decks/${id}/cards/${c._id}`">Edit</NuxtLink>
                 <button class="btn btn--small btn--danger" @click="remove(c)">Delete</button>
               </div>
             </div>

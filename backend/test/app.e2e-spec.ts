@@ -1,3 +1,5 @@
+import nodeHttp from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { INestApplication, ValidationPipe } from '@nestjs/common';
 import { getConnectionToken } from '@nestjs/mongoose';
 import { Test } from '@nestjs/testing';
@@ -14,6 +16,35 @@ process.env.MONGODB_URI =
 const PNG =
   'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
 
+const SVG = '<svg viewBox="0 0 200 200"><circle cx="100" cy="100" r="50" fill="red"/></svg>';
+/** Stands in for Gemini, OpenAI and Anthropic. */
+const seen: { path: string; key?: string; model?: string }[] = [];
+const fakeAi = nodeHttp.createServer((req, res) => {
+  let body = '';
+  req.on('data', (d) => (body += d));
+  req.on('end', () => {
+    const json = JSON.parse(body || '{}');
+    const key = (req.headers['x-goog-api-key'] ?? req.headers['x-api-key'] ?? req.headers.authorization) as string;
+    seen.push({ path: req.url ?? '', key, model: json.model });
+    const prompt = JSON.stringify(json);
+    const answer = prompt.includes('Reply with one JSON object')
+      ? '```json\n{"example": "Der Hund schläft.", "exampleTranslation": "The dog is sleeping.", "article": "das", "wordType": "verbish"}\n```'
+      : SVG;
+    res.setHeader('content-type', 'application/json');
+    if (req.url?.startsWith('/v1beta/')) {
+      res.end(JSON.stringify({ candidates: [{ content: { parts: [{ text: answer }] } }] }));
+    } else if (req.url === '/v1/responses') {
+      res.end(JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text: answer }] }] }));
+    } else {
+      res.end(JSON.stringify({
+        id: 'msg_1', type: 'message', role: 'assistant', model: json.model,
+        content: [{ type: 'text', text: answer }], stop_reason: 'end_turn', stop_sequence: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }));
+    }
+  });
+});
+
 describe('Flash card API (e2e)', () => {
   let app: INestApplication<App>;
   const http = () => request(app.getHttpServer());
@@ -27,6 +58,11 @@ describe('Flash card API (e2e)', () => {
   }
 
   beforeAll(async () => {
+    await new Promise<void>((r) => fakeAi.listen(0, r));
+    const port = (fakeAi.address() as AddressInfo).port;
+    process.env.GEMINI_BASE_URL = `http://localhost:${port}/v1beta/models`;
+    process.env.OPENAI_BASE_URL = `http://localhost:${port}/v1`;
+    process.env.ANTHROPIC_BASE_URL = `http://localhost:${port}`;
     const moduleRef = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
@@ -41,6 +77,7 @@ describe('Flash card API (e2e)', () => {
   afterAll(async () => {
     await app.get<Connection>(getConnectionToken()).dropDatabase();
     await app.close();
+    fakeAi.close();
   });
 
   it('requires login', async () => {
@@ -292,15 +329,71 @@ describe('Flash card API (e2e)', () => {
     expect(mixed.body[0].mixedIn).toBeFalsy();
   });
 
-  it('reports image generation as off without an API key', async () => {
-    delete process.env.GEMINI_API_KEY;
-    const features = await http().get('/features').expect(200);
-    expect(features.body).toEqual({ imageGeneration: false });
+  it('keeps each user\'s AI key private and draws with their chosen AI', async () => {
     const auth = await signUp('lena');
-    await http()
-      .post('/cards/generate-image')
+    const word = { german: 'Hund', article: 'der', meaning: 'dog' };
+    const fresh = await http().get('/profile').set('Authorization', auth).expect(200);
+    expect(fresh.body).toMatchObject({ username: 'lena', aiProvider: 'gemini', imageGeneration: false });
+    await http().post('/cards/generate-image').set('Authorization', auth).send(word).expect(400);
+
+    const saved = await http()
+      .patch('/profile')
       .set('Authorization', auth)
-      .send({ german: 'Hund', article: 'der', meaning: 'dog' })
-      .expect(503);
+      .send({ aiProvider: 'gemini', aiKeys: { gemini: 'AIza-test-key-9876' } })
+      .expect(200);
+    expect(saved.body.aiKeys).toEqual({ gemini: 'AIz…9876', openai: null, anthropic: null });
+    expect(saved.body.imageGeneration).toBe(true);
+    const raw = await app
+      .get<Connection>(getConnectionToken())
+      .collection('users')
+      .findOne({ username: 'lena' });
+    expect(JSON.stringify(raw)).not.toContain('AIza-test-key');
+
+    const gemini = await http().post('/cards/generate-image').set('Authorization', auth).send(word).expect(200);
+    expect(gemini.body.image).toMatch(/^data:image\/svg\+xml;base64,/);
+    expect(seen.at(-1)).toMatchObject({ path: '/v1beta/models/gemini-3.5-flash-lite:generateContent', key: 'AIza-test-key-9876' });
+
+    await http()
+      .patch('/profile')
+      .set('Authorization', auth)
+      .send({ aiProvider: 'openai', aiModel: 'gpt-6-luna', aiKeys: { openai: 'sk-openai-5555' } })
+      .expect(200);
+    await http().post('/cards/generate-image').set('Authorization', auth).send(word).expect(200);
+    expect(seen.at(-1)).toMatchObject({ path: '/v1/responses', key: 'Bearer sk-openai-5555', model: 'gpt-6-luna' });
+
+    await http()
+      .patch('/profile')
+      .set('Authorization', auth)
+      .send({ aiProvider: 'anthropic', aiModel: '', aiKeys: { anthropic: 'sk-ant-7777', gemini: '' } })
+      .expect(200);
+    const claude = await http().post('/cards/generate-image').set('Authorization', auth).send(word).expect(200);
+    expect(Buffer.from(claude.body.image.split(',')[1], 'base64').toString()).toContain('<circle');
+    expect(seen.at(-1)).toMatchObject({ path: '/v1/messages', key: 'Bearer sk-ant-7777', model: 'claude-opus-5-5' });
+
+    const after = await http().get('/profile').set('Authorization', auth).expect(200);
+    expect(after.body.aiKeys.gemini).toBeNull();
+
+    // Pick another saved AI for one request; ask for text fields.
+    const fields = await http()
+      .post('/cards/generate-fields')
+      .set('Authorization', auth)
+      .send({ ...word, provider: 'openai', fields: ['example', 'exampleTranslation', 'article'] })
+      .expect(200);
+    expect(fields.body).toEqual({ example: 'Der Hund schläft.', exampleTranslation: 'The dog is sleeping.', article: 'das' });
+    expect(seen.at(-1)).toMatchObject({ path: '/v1/responses', model: 'gpt-6-luna' });
+    await http()
+      .post('/cards/generate-fields')
+      .set('Authorization', auth)
+      .send({ ...word, provider: 'gemini', fields: ['example'] })
+      .expect(400);
+    await http()
+      .post('/cards/generate-fields')
+      .set('Authorization', auth)
+      .send({ ...word, fields: ['german'] })
+      .expect(400);
+
+    // Another user has no key and can't use lena's.
+    const other = await signUp('mia');
+    await http().post('/cards/generate-image').set('Authorization', other).send(word).expect(400);
   });
 });

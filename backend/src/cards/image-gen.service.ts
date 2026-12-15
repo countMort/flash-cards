@@ -1,26 +1,22 @@
+import Anthropic from '@anthropic-ai/sdk';
 import {
   BadGatewayException,
+  BadRequestException,
   Injectable,
-  ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import type { GenerateImageDto } from './card.dto.js';
+import { InjectModel } from '@nestjs/mongoose';
+import { Model } from 'mongoose';
+import { AI_PROVIDERS, defaultModel } from '../ai/providers.js';
+import type { AiProvider } from '../ai/providers.js';
+import { open } from '../users/secret-box.js';
+import { User } from '../users/user.schema.js';
+import type { AiChoiceDto, AiField, GenerateImageDto } from './card.dto.js';
+import { ARTICLES, WORD_TYPES } from './card.schema.js';
 
-const GEMINI_URL = 'https://generativelanguage.googleapis.com/v1beta/models';
-/** A cheap, fast text model writes the picture as SVG code. Set GEMINI_MODEL to switch. */
-export const DEFAULT_MODEL = 'gemini-3.5-flash-lite';
 /** Anything bigger than this is not a simple flash card picture. */
 const MAX_SVG_CHARS = 150_000;
-
-interface GeminiPart {
-  text?: string;
-  thought?: boolean;
-}
-interface GeminiResponse {
-  candidates?: { content?: { parts?: GeminiPart[] }; finishReason?: string }[];
-  promptFeedback?: { blockReason?: string };
-  error?: { message?: string };
-}
+const TIMEOUT_MS = 90_000;
 
 /** Builds the drawing prompt for one word. */
 export function imagePrompt(word: GenerateImageDto): string {
@@ -39,15 +35,10 @@ export function imagePrompt(word: GenerateImageDto): string {
   );
 }
 
-/** Pulls the SVG out of a model answer and strips anything active from it. */
-export function svgFromResponse(body: GeminiResponse): string | null {
-  const text = (body.candidates?.[0]?.content?.parts ?? [])
-    .filter((p) => !p.thought && p.text)
-    .map((p) => p.text)
-    .join('');
+/** Pulls the SVG out of a model's reply and strips anything active from it. */
+export function svgFromText(text: string): string | null {
   const match = /<svg[\s\S]*<\/svg>/i.exec(text);
-  if (!match) return null;
-  return sanitizeSvg(match[0]);
+  return match ? sanitizeSvg(match[0]) : null;
 }
 
 export function sanitizeSvg(svg: string): string {
@@ -66,49 +57,225 @@ export function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;base64,${Buffer.from(svg, 'utf8').toString('base64')}`;
 }
 
+/** What went wrong at the provider, in words the user can act on. */
+function providerError(status: number, message: string | undefined): BadGatewayException {
+  if (status === 401 || status === 403) {
+    return new BadGatewayException('The AI provider rejected your API key. Check it in your profile.');
+  }
+  if (status === 429) {
+    return new BadGatewayException('Too many requests, or your AI quota is used up. Wait a minute and try again.');
+  }
+  if (status === 404) {
+    return new BadGatewayException(`The AI provider doesn't know that model. Pick another one in your profile.`);
+  }
+  return new BadGatewayException(`Image generation failed: ${message ?? status}`);
+}
+
+const FIELD_RULES: Record<AiField, string> = {
+  article: '"article": "der", "die" or "das" for a noun, otherwise null',
+  plural: '"plural": the plural with its article, e.g. "die Hunde"; "" if it is not a noun or has no plural',
+  wordType: `"wordType": one of ${WORD_TYPES.map((t) => `"${t}"`).join(', ')}`,
+  meaning: '"meaning": the English meaning, short (a few words)',
+  example: '"example": a natural, simple German sentence (A2-B1) that uses the word; a different one from any given',
+  exampleTranslation: '"exampleTranslation": the English translation of the example sentence',
+};
+
+/** Builds the prompt that asks for some fields of a word as JSON. */
+export function fieldsPrompt(word: AiChoiceDto, fields: AiField[]): string {
+  const known = {
+    german: word.german,
+    article: word.article ?? undefined,
+    wordType: word.wordType,
+    meaning: word.meaning || undefined,
+    plural: word.plural || undefined,
+    example: fields.includes('example') ? undefined : word.example || undefined,
+    exampleTranslation: undefined as string | undefined,
+  };
+  if (fields.includes('exampleTranslation') && !fields.includes('example') && word.example) {
+    known.example = word.example;
+  }
+  return (
+    `You help build German vocabulary flash cards for an English speaker.\n` +
+    `The card so far: ${JSON.stringify(known)}\n` +
+    `Reply with one JSON object only, no other text, with exactly these keys:\n` +
+    fields.map((f) => `- ${FIELD_RULES[f]}`).join('\n') +
+    (fields.includes('exampleTranslation') && fields.includes('example')
+      ? '\nThe translation must match the example sentence you write.'
+      : '')
+  );
+}
+
+/** Finds the JSON object in a model's reply. */
+export function jsonFromText(text: string): Record<string, unknown> | null {
+  const match = /\{[\s\S]*\}/.exec(text);
+  if (!match) return null;
+  try {
+    const value = JSON.parse(match[0]);
+    return value && typeof value === 'object' && !Array.isArray(value) ? value : null;
+  } catch {
+    return null;
+  }
+}
+
+const FIELD_MAX: Record<AiField, number> = {
+  article: 3,
+  plural: 100,
+  wordType: 20,
+  meaning: 200,
+  example: 300,
+  exampleTranslation: 300,
+};
+
+/** Keeps only the asked-for fields, with valid values. */
+export function cleanFields(raw: Record<string, unknown>, fields: AiField[]) {
+  const out: Partial<Record<AiField, string | null>> = {};
+  for (const f of fields) {
+    const v = raw[f];
+    if (f === 'article') {
+      const a = typeof v === 'string' ? v.trim().toLowerCase() : null;
+      out.article = a && (ARTICLES as readonly string[]).includes(a) ? a : null;
+    } else if (f === 'wordType') {
+      const t = typeof v === 'string' ? v.trim().toLowerCase() : '';
+      if ((WORD_TYPES as readonly string[]).includes(t)) out.wordType = t;
+    } else if (typeof v === 'string') {
+      out[f] = v.trim().slice(0, FIELD_MAX[f]);
+    }
+  }
+  return out;
+}
+
 @Injectable()
 export class ImageGenService {
-  constructor(private readonly config: ConfigService) {}
+  constructor(
+    private readonly config: ConfigService,
+    @InjectModel(User.name) private readonly users: Model<User>,
+  ) {}
 
-  get enabled() {
-    return !!this.config.get<string>('GEMINI_API_KEY');
-  }
-
-  async generate(word: GenerateImageDto): Promise<{ image: string }> {
-    const key = this.config.get<string>('GEMINI_API_KEY');
-    if (!key) {
-      throw new ServiceUnavailableException(
-        'Image generation is not set up. Add GEMINI_API_KEY to the API settings.',
-      );
-    }
-    const model = this.config.get<string>('GEMINI_MODEL') || DEFAULT_MODEL;
-    let res: Response;
-    try {
-      const base = this.config.get<string>('GEMINI_BASE_URL') || GEMINI_URL;
-      res = await fetch(`${base}/${encodeURIComponent(model)}:generateContent`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-        body: JSON.stringify({
-          contents: [{ parts: [{ text: imagePrompt(word) }] }],
-          generationConfig: { temperature: 0.8, maxOutputTokens: 8192 },
-        }),
-        signal: AbortSignal.timeout(90_000),
-      });
-    } catch {
-      throw new BadGatewayException('Could not reach the image service. Try again.');
-    }
-    const body = (await res.json().catch(() => ({}))) as GeminiResponse;
-    if (!res.ok) {
-      const why = res.status === 429 ? 'Too many image requests right now. Wait a minute and try again.' : body.error?.message;
-      throw new BadGatewayException(`Image generation failed: ${why ?? res.status}`);
-    }
-    const svg = svgFromResponse(body);
+  /** Draws a picture with the user's own AI and key. */
+  async generate(word: AiChoiceDto, userId: string): Promise<{ image: string }> {
+    const text = await this.complete(userId, imagePrompt(word), word);
+    const svg = svgFromText(text);
     if (!svg || svg.length > MAX_SVG_CHARS) {
-      const reason = body.promptFeedback?.blockReason ?? body.candidates?.[0]?.finishReason;
-      throw new BadGatewayException(
-        `The image model returned no picture${reason ? ` (${reason})` : ''}. Try again.`,
-      );
+      throw new BadGatewayException('The AI did not return a usable picture. Try again.');
     }
     return { image: svgToDataUrl(svg) };
+  }
+
+  /** Writes the requested fields (example, translation, plural…) for a word. */
+  async generateFields(
+    word: AiChoiceDto,
+    fields: AiField[],
+    userId: string,
+  ): Promise<Partial<Record<AiField, string | null>>> {
+    const text = await this.complete(userId, fieldsPrompt(word, fields), word);
+    const parsed = jsonFromText(text);
+    if (!parsed) throw new BadGatewayException('The AI did not return usable text. Try again.');
+    return cleanFields(parsed, fields);
+  }
+
+  /** Sends one prompt to the chosen (or the profile's) AI and returns its text. */
+  private async complete(userId: string, prompt: string, choice: { provider?: AiProvider; model?: string }) {
+    const user = await this.users.findById(userId).lean();
+    const saved = (user?.aiProvider ?? 'gemini') as AiProvider;
+    const provider = choice.provider ?? saved;
+    if (!(provider in AI_PROVIDERS)) throw new BadRequestException('Unknown AI provider');
+    const sealed = user?.aiKeys?.[provider];
+    const key = sealed ? open(sealed) : null;
+    if (!key) {
+      throw new BadRequestException(
+        `Add your ${AI_PROVIDERS[provider].label} API key in your profile to use it.`,
+      );
+    }
+    const model =
+      choice.model || (provider === saved ? user?.aiModel : '') || defaultModel(provider);
+    return provider === 'gemini'
+      ? this.gemini(key, model, prompt)
+      : provider === 'openai'
+        ? this.openai(key, model, prompt)
+        : this.claude(key, model, prompt);
+  }
+
+  private async post(url: string, headers: Record<string, string>, body: unknown) {
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...headers },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+    } catch {
+      throw new BadGatewayException('Could not reach the AI provider. Try again.');
+    }
+    const json = (await res.json().catch(() => ({}))) as Record<string, any>;
+    if (!res.ok) throw providerError(res.status, json?.error?.message);
+    return json;
+  }
+
+  private async gemini(key: string, model: string, prompt: string): Promise<string> {
+    const base =
+      this.config.get<string>('GEMINI_BASE_URL') ||
+      'https://generativelanguage.googleapis.com/v1beta/models';
+    const body = await this.post(
+      `${base}/${encodeURIComponent(model)}:generateContent`,
+      { 'x-goog-api-key': key },
+      {
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: { maxOutputTokens: 8192 },
+      },
+    );
+    const parts: { text?: string; thought?: boolean }[] = body.candidates?.[0]?.content?.parts ?? [];
+    return parts.filter((p) => !p.thought && p.text).map((p) => p.text).join('');
+  }
+
+  /** OpenAI Responses API. */
+  private async openai(key: string, model: string, prompt: string): Promise<string> {
+    const base = this.config.get<string>('OPENAI_BASE_URL') || 'https://api.openai.com/v1';
+    const body = await this.post(
+      `${base}/responses`,
+      { Authorization: `Bearer ${key}` },
+      { model, input: prompt, max_output_tokens: 16000 },
+    );
+    if (typeof body.output_text === 'string') return body.output_text;
+    const out: { type?: string; content?: { type?: string; text?: string }[] }[] = body.output ?? [];
+    return out
+      .filter((o) => o.type === 'message')
+      .flatMap((o) => o.content ?? [])
+      .filter((c) => c.type === 'output_text' && c.text)
+      .map((c) => c.text)
+      .join('');
+  }
+
+  /** Anthropic Messages API, through the official SDK. */
+  private async claude(key: string, model: string, prompt: string): Promise<string> {
+    const client = new Anthropic({
+      apiKey: key,
+      baseURL: this.config.get<string>('ANTHROPIC_BASE_URL') || undefined,
+      timeout: TIMEOUT_MS,
+      maxRetries: 1,
+    });
+    // On models that support it, a declined request is retried on a fallback model.
+    const withFallback = ['claude-opus-5-5', 'claude-sonnet-5-5'].includes(model);
+    try {
+      const response = await client.beta.messages.create({
+        model,
+        max_tokens: 16000,
+        messages: [{ role: 'user', content: prompt }],
+        ...(withFallback
+          ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' as const }
+          : {}),
+      });
+      if (response.stop_reason === 'refusal') {
+        throw new BadGatewayException('Claude declined to draw this word. Try again or edit the word.');
+      }
+      return response.content
+        .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+        .map((b) => b.text)
+        .join('');
+    } catch (e) {
+      if (e instanceof BadGatewayException) throw e;
+      if (e instanceof Anthropic.APIError) throw providerError(e.status ?? 0, e.message);
+      throw new BadGatewayException('Could not reach Claude. Try again.');
+    }
   }
 }

@@ -14,7 +14,13 @@ import {
 } from '@nestjs/common';
 import { CurrentUser } from '../auth/current-user.decorator.js';
 import type { AuthUser } from '../auth/current-user.decorator.js';
-import { CreateCardDto, GenerateImageDto, ReviewCardDto, UpdateCardDto } from './card.dto.js';
+import {
+  AiChoiceDto,
+  CreateCardDto,
+  GenerateFieldsDto,
+  ReviewCardDto,
+  UpdateCardDto,
+} from './card.dto.js';
 import { CardsService } from './cards.service.js';
 import type { StudyMode } from './cards.service.js';
 import { ImageGenService } from './image-gen.service.js';
@@ -62,11 +68,18 @@ export class CardsController {
     return this.cards.studyQueue(deckId, user.id, Math.min(Math.max(limit, 1), 200), m);
   }
 
-  /** Draws a picture for a word with an AI image model. Returns `{ image }` as a data URL. */
+  /** Draws a picture for a word with the user's own AI (see profile). Returns `{ image }` as a data URL. */
   @Post('cards/generate-image')
   @HttpCode(200)
-  generateImage(@Body() dto: GenerateImageDto) {
-    return this.images.generate(dto);
+  generateImage(@Body() dto: AiChoiceDto, @CurrentUser() user: AuthUser) {
+    return this.images.generate(dto, user.id);
+  }
+
+  /** Writes fields such as the example sentence and its translation with AI. */
+  @Post('cards/generate-fields')
+  @HttpCode(200)
+  generateFields(@Body() dto: GenerateFieldsDto, @CurrentUser() user: AuthUser) {
+    return this.images.generateFields(dto, dto.fields, user.id);
   }
 
   @Post('decks/:deckId/cards')

@@ -236,3 +236,12 @@ kbd { font-size: 0.75rem; border: 1px solid currentColor; border-radius: 4px; pa
 }
 .install-btn { margin-left: auto; margin-right: 0.6rem; }
 .direction-select { width: auto; padding: 0.3rem 0.5rem; }
+.profile-form h3 { margin: 1.2rem 0 0.4rem; font-size: 1rem; }
+.key-row { display: flex; align-items: flex-end; gap: 0.6rem; margin-bottom: 0.6rem; }
+.profile-test { width: 140px; height: 140px; margin-top: 0.8rem; border-radius: 10px; border: 1px solid var(--border); }
+.user-link { color: inherit; text-decoration: none; }
+.user-link:hover { text-decoration: underline; }
+.ai-bar { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; margin-bottom: 0.4rem; }
+.ai-bar select { width: auto; padding: 0.3rem 0.5rem; }
+.field__label-row { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.ai-btn { padding: 0 0.4rem; font-size: 0.8rem; line-height: 1.6; }

@@ -10,6 +10,18 @@ export class User {
   /** scrypt hash: "salt:hash", both hex. */
   @Prop({ required: true })
   passwordHash: string;
+
+  /** Which AI draws card pictures: gemini, openai or anthropic. */
+  @Prop({ default: 'gemini' })
+  aiProvider: string;
+
+  /** Model id for that provider; empty means the provider's default. */
+  @Prop({ default: '' })
+  aiModel: string;
+
+  /** The user's own API keys, encrypted (see secret-box.ts). Never sent back. */
+  @Prop({ type: Object, default: {} })
+  aiKeys: Partial<Record<string, string>>;
 }
 
 export type UserDocument = HydratedDocument<User>;

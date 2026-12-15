@@ -1,5 +1,7 @@
 import { PartialType } from '@nestjs/mapped-types';
 import {
+  ArrayNotEmpty,
+  IsArray,
   IsBoolean,
   IsIn,
   IsNotEmpty,
@@ -11,6 +13,8 @@ import {
 } from 'class-validator';
 import { ARTICLES, WORD_TYPES } from './card.schema.js';
 import type { Article, WordType } from './card.schema.js';
+import { AI_PROVIDER_IDS } from '../ai/providers.js';
+import type { AiProvider } from '../ai/providers.js';
 
 /** About 2 MB of image once base64-encoded. */
 export const MAX_IMAGE_LENGTH = 2_800_000;
@@ -72,6 +76,9 @@ export class ReviewCardDto {
   known: boolean;
 }
 
+export const AI_FIELDS = ['article', 'plural', 'wordType', 'meaning', 'example', 'exampleTranslation'] as const;
+export type AiField = (typeof AI_FIELDS)[number];
+
 export class GenerateImageDto {
   @IsString()
   @IsNotEmpty()
@@ -96,4 +103,34 @@ export class GenerateImageDto {
   @IsString()
   @MaxLength(300)
   example?: string;
+}
+
+/** Which AI to use for one request; defaults to the profile's choice. */
+export class AiChoiceDto extends GenerateImageDto {
+  @IsOptional()
+  @IsIn(AI_PROVIDER_IDS)
+  provider?: AiProvider;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  @Matches(/^[A-Za-z0-9._:\-/]*$/)
+  model?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(300)
+  exampleTranslation?: string;
+
+  @IsOptional()
+  @IsString()
+  @MaxLength(100)
+  plural?: string;
+}
+
+export class GenerateFieldsDto extends AiChoiceDto {
+  @IsArray()
+  @ArrayNotEmpty()
+  @IsIn(AI_FIELDS, { each: true })
+  fields: AiField[];
 }

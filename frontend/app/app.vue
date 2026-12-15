@@ -16,7 +16,7 @@ const canInstall = computed(() => !!$pwa?.showInstallPrompt && !$pwa?.isPWAInsta
         ⤓ Install app
       </button>
       <div v-if="user" class="topbar__user">
-        <span class="muted small">{{ user.username }}</span>
+        <NuxtLink to="/profile" class="muted small user-link" title="Your profile and AI keys">{{ user.username }}</NuxtLink>
         <button class="btn btn--small" @click="logout()">Log out</button>
       </div>
     </header>

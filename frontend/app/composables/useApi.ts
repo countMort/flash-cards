@@ -1,4 +1,20 @@
-import type { Card, CardInput, CardPage, Deck, DeckExport, DeckSummary, StudyMode } from '~/types'
+import type {
+  AiField,
+  AiProvider,
+  Card,
+  CardInput,
+  CardPage,
+  Deck,
+  DeckExport,
+  DeckSummary,
+  Profile,
+  ProfileUpdate,
+  StudyMode,
+} from '~/types'
+
+/** The word an AI request is about, plus an optional one-off AI choice. */
+export type AiWord = Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning' | 'example'> &
+  Partial<Pick<CardInput, 'plural' | 'exampleTranslation'>> & { provider?: AiProvider }
 
 interface Session {
   token: string
@@ -67,11 +83,15 @@ export function useApi() {
     deleteCard: (id: string) => api(`/cards/${id}`, { method: 'DELETE' }),
     reviewCard: (id: string, known: boolean) =>
       api<Card>(`/cards/${id}/review`, { method: 'POST', body: { known } }),
-    features: () => api<{ imageGeneration: boolean }>('/features'),
-    generateImage: (
-      word: Pick<CardInput, 'german' | 'article' | 'wordType' | 'meaning' | 'example'>,
-      signal?: AbortSignal,
-    ) => api<{ image: string }>('/cards/generate-image', { method: 'POST', body: word, signal }),
+    profile: () => api<Profile>('/profile'),
+    updateProfile: (body: ProfileUpdate) => api<Profile>('/profile', { method: 'PATCH', body }),
+    generateImage: (word: AiWord, signal?: AbortSignal) =>
+      api<{ image: string }>('/cards/generate-image', { method: 'POST', body: word, signal }),
+    generateFields: (word: AiWord, fields: AiField[]) =>
+      api<Partial<Record<AiField, string | null>>>('/cards/generate-fields', {
+        method: 'POST',
+        body: { ...word, fields },
+      }),
   }
 }
 

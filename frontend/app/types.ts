@@ -64,3 +64,30 @@ export interface CardPage {
   page: number
   limit: number
 }
+
+export type AiProvider = 'gemini' | 'openai' | 'anthropic'
+export type AiField = 'article' | 'plural' | 'wordType' | 'meaning' | 'example' | 'exampleTranslation'
+
+export interface ProviderInfo {
+  label: string
+  keyHint: string
+  models: readonly string[]
+}
+
+export interface Profile {
+  username: string
+  createdAt?: string
+  aiProvider: AiProvider
+  aiModel: string
+  /** Masked keys, or null when none is saved. */
+  aiKeys: Record<AiProvider, string | null>
+  imageGeneration: boolean
+  providers: Record<AiProvider, ProviderInfo>
+}
+
+export interface ProfileUpdate {
+  aiProvider?: AiProvider
+  aiModel?: string
+  /** A new key, or "" to remove it. */
+  aiKeys?: Partial<Record<AiProvider, string>>
+}

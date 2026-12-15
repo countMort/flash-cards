@@ -22,7 +22,7 @@ const fullGerman = computed(() =>
           <p v-if="card.example" class="flip__front-example" lang="de">{{ card.example }}</p>
         </template>
         <template v-else>
-          <img v-if="card.image" :src="card.image" alt="" class="flip__image" />
+          <!-- No picture here: AI pictures can show the German word itself. -->
           <p class="flip__word flip__word--meaning" :class="wordSizeClass(card.meaning)">
             {{ card.meaning }}
           </p>
