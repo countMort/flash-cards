@@ -19,6 +19,8 @@ export type StudyMode = 'due' | 'all' | 'difficult';
 
 /** At most this many earlier-missed words are mixed into a normal batch. */
 export const MAX_MIXED_IN = 8;
+/** Only words missed more often than this (wrong / answers) are mixed in. */
+export const MIN_MISS_RATIO = 0.3;
 
 const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -83,9 +85,10 @@ export class CardsService implements OnModuleInit {
 
   /**
    * Picks words answered wrong before, to slip into a batch.
-   * Each word gets in with a chance equal to its wrong-answer ratio
-   * (wrong / answers), so a word you always miss shows up almost every time
-   * and one you missed once out of ten rarely does. If more than `max` get
+   * Only words with a wrong-answer ratio (wrong / answers) above 30% count.
+   * Each of those gets in with a chance equal to its ratio, so a word you
+   * always miss shows up almost every time and one you miss 1 in 3 times
+   * about a third of the time. If more than `max` get
    * in, the ones kept are a weighted random sample (Efraimidis–Spirakis:
    * smallest -ln(u) / weight wins), so higher ratios still win more often.
    * Runs as one aggregation over the deck's missed words only, using the
@@ -103,7 +106,11 @@ export class CardsService implements OnModuleInit {
         },
       },
       { $addFields: { _ratio: ratio, _u: { $rand: {} } } },
-      { $match: { $expr: { $lt: ['$_u', '$_ratio'] } } },
+      {
+        $match: {
+          $expr: { $and: [{ $gt: ['$_ratio', MIN_MISS_RATIO] }, { $lt: ['$_u', '$_ratio'] }] },
+        },
+      },
       {
         $addFields: {
           _key: { $divide: [{ $multiply: [-1, { $ln: { $max: [{ $rand: {} }, 1e-12] } }] }, '$_ratio'] },

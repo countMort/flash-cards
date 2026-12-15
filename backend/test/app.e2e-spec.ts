@@ -276,11 +276,18 @@ describe('Flash card API (e2e)', () => {
       { _id: { $in: missed.slice(0, 3).map((c) => c._id) } },
       { $set: { wrongCount: 4, dueAt: new Date(Date.now() + 86_400_000) } },
     );
+    // Missed 1 in 4 (25%) is under the 30% bar, so these never come back early.
+    await cards.updateMany(
+      { _id: { $in: missed.slice(3, 10).map((c) => c._id) } },
+      { $set: { wrongCount: 1, dueAt: new Date(Date.now() + 86_400_000) } },
+    );
     const mixed = await http()
       .get(`/decks/${deck._id}/study?limit=20`)
       .set('Authorization', auth)
       .expect(200);
     expect(mixed.body).toHaveLength(20);
+    const notDue = new Set(missed.slice(3, 10).map((c) => c._id.toString()));
+    expect(mixed.body.some((c: { _id: string }) => notDue.has(c._id))).toBe(false);
     expect(mixed.body.filter((c: { mixedIn?: boolean }) => c.mixedIn)).toHaveLength(3);
     expect(mixed.body[0].mixedIn).toBeFalsy();
   });

@@ -26,6 +26,7 @@ const fullGerman = computed(() =>
           <p class="flip__word flip__word--meaning" :class="wordSizeClass(card.meaning)">
             {{ card.meaning }}
           </p>
+          <p class="flip__hint">In German?</p>
           <p v-if="card.exampleTranslation" class="flip__front-example">
             {{ card.exampleTranslation }}
           </p>

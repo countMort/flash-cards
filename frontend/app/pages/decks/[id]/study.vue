@@ -8,6 +8,11 @@ const api = useApi()
 const deckName = ref('')
 const queue = ref<Card[]>([])
 const flipped = ref(false)
+/** Which side you see first: German, the meaning, or a mix of both. */
+type Direction = 'german' | 'mixed' | 'meaning'
+const direction = ref<Direction>('mixed')
+/** In "mixed", about this share of cards asks for the German word instead. */
+const MEANING_FIRST_SHARE = 0.3
 const reverse = ref(false)
 const loading = ref(true)
 const mode = ref<StudyMode>(route.query.mode === 'difficult' ? 'difficult' : 'due')
@@ -95,10 +100,21 @@ function startOver() {
   load(mode.value)
 }
 
-// Remember the "Show meaning first" choice too.
-watch(reverse, (v) => localStorage.setItem('deutsch-karten:reverse', v ? '1' : '0'))
+// Remember the direction choice too.
+watch(direction, (v) => {
+  localStorage.setItem('deutsch-karten:direction', v)
+  pickSide()
+})
 
 const current = computed(() => queue.value[0])
+/** Decides, each time a card comes up, which side it shows first. */
+function pickSide() {
+  reverse.value =
+    direction.value === 'meaning' ||
+    (direction.value === 'mixed' && Math.random() < MEANING_FIRST_SHARE)
+}
+watch(() => current.value && current.value._id + ':' + queue.value.length, pickSide)
+
 const done = computed(() => !loading.value && sessionSize.value > 0 && !current.value)
 
 async function load(m: StudyMode = mode.value) {
@@ -181,7 +197,14 @@ function onKey(e: KeyboardEvent) {
 }
 
 onMounted(async () => {
-  reverse.value = localStorage.getItem('deutsch-karten:reverse') === '1'
+  const saved = localStorage.getItem('deutsch-karten:direction') as Direction | null
+  const oldReverse = localStorage.getItem('deutsch-karten:reverse')
+  direction.value =
+    saved && ['german', 'mixed', 'meaning'].includes(saved)
+      ? saved
+      : oldReverse === '1'
+        ? 'meaning'
+        : 'mixed'
   if (!(await resume())) load(mode.value)
   window.addEventListener('keydown', onKey)
 })
@@ -196,8 +219,12 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
         <h1>{{ mode === 'difficult' ? 'Difficult words' : 'Study' }}</h1>
       </div>
       <label class="toggle">
-        <input v-model="reverse" type="checkbox" />
-        Show meaning first
+        Show first
+        <select v-model="direction" class="direction-select">
+          <option value="german">German</option>
+          <option value="mixed">Mixed (sometimes English)</option>
+          <option value="meaning">English</option>
+        </select>
       </label>
     </div>
 
